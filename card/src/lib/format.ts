@@ -36,6 +36,48 @@ export function numberOf(
   return Number.isFinite(value) ? value : null;
 }
 
+/**
+ * Kilograms per unit of mass, for the units Home Assistant lets a user pick
+ * as the display unit of a weight sensor.
+ */
+const KILOGRAMS_PER: Record<string, number> = {
+  kg: 1,
+  g: 0.001,
+  mg: 1e-6,
+  "μg": 1e-9,
+  "µg": 1e-9,
+  lb: 0.45359237,
+  oz: 0.028349523125,
+  st: 6.35029318,
+};
+
+/** The factor from a unit of mass to kilograms; 1 for anything else. */
+export function kilogramsPer(unit: string | undefined): number {
+  return (unit && KILOGRAMS_PER[unit]) || 1;
+}
+
+/** Whether `unit` is a unit of mass other than kilograms. */
+export function isOtherMass(unit: string | undefined): boolean {
+  return unit !== undefined && unit !== "kg" && unit in KILOGRAMS_PER;
+}
+
+/**
+ * A weight in kilograms. The card shows weights in kilograms only, like the
+ * integration that computes them. A weight sensor set to pounds in its entity
+ * settings reports pounds, so its state is turned back here; the number
+ * entities have no unit conversion in Home Assistant and stay in kilograms.
+ */
+export function kilogramsOf(
+  hass: HomeAssistant | undefined,
+  entityId: string | undefined,
+): number | null {
+  const value = numberOf(hass, entityId);
+  if (value === null) {
+    return null;
+  }
+  return value * kilogramsPer(attributeOf<string>(hass, entityId, "unit_of_measurement"));
+}
+
 export function textOf(
   hass: HomeAssistant | undefined,
   entityId: string | undefined,
@@ -63,16 +105,6 @@ export function attributeOf<T>(
 ): T | undefined {
   const state = stateOf(hass, entityId);
   return state?.attributes?.[attribute] as T | undefined;
-}
-
-export function unitOf(
-  hass: HomeAssistant | undefined,
-  entityId: string | undefined,
-  fallback = "kg",
-): string {
-  return (
-    attributeOf<string>(hass, entityId, "unit_of_measurement") ?? fallback
-  );
 }
 
 export function localeOf(hass: HomeAssistant | undefined): string {

@@ -56,6 +56,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The card shows weights in kilograms only. A weight sensor set to pounds in
+  its entity settings put pounds next to kilograms in the card: the current
+  weight, the planned weight and the history in pounds, the start and target
+  weights and the readings in kilograms, and the record field labelled in
+  pounds while it stored kilograms. The README no longer claims that Home
+  Assistant shows the weights in pounds on an imperial instance; it does not.
 - The card shows the integration's refusals in the user's language. It showed
   the English text Home Assistant puts in an error, behind "Validation error:",
   rather than looking up the translation the error names, as Home Assistant's

@@ -70,6 +70,18 @@ describe("resolveBadges", () => {
     expect(badges.map((b) => b.key)).toEqual(["remaining", "trend"]);
   });
 
+  it("shows a weight sensor set to pounds in kilograms, like the rest of the card", () => {
+    const { hass, model } = build({
+      "sensor.julien_target_weight_today": { state: "165.3", unit: "lb" },
+      "sensor.julien_remaining": { state: "5.4", unit: "kg" },
+    });
+    const texts = resolveBadges(hass, model, ["target_weight_today", "remaining"]).map(
+      (badge) => badge.text,
+    );
+    // 165.3 lb is 74.98 kg.
+    expect(texts).toEqual(["75.0 kg", "5.4 kg"]);
+  });
+
   it("shows nothing for an empty list", () => {
     const { hass, model } = build({
       "sensor.julien_trend": { state: "-0.6", unit: "kg" },

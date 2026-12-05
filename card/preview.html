@@ -877,8 +877,16 @@
       const directionSign = (d) => (d === "gain" ? 1 : d === "lose" ? -1 : 0);
 
       /** Write a derived sensor, unless the fixture pinned or removed it. */
+      /** The sensors whose display unit a user can change. */
+      const DISPLAYED = new Set(["weight", "target_weight_today"]);
+      const KILOGRAMS_PER_POUND = 0.45359237;
+
       function derive(goal, key, value, attributes) {
         if (goal.absent.has(key) || goal.pinned.has(key)) return;
+        // Home Assistant converts the state only; attributes stay in kilograms.
+        if (value !== null && goal.displayUnit === "lb" && DISPLAYED.has(key)) {
+          value = round(value / KILOGRAMS_PER_POUND, 1);
+        }
         setState(entityId(goal.slug, key), value === null ? "unknown" : value, attributes);
       }
 
@@ -1688,7 +1696,10 @@
           // the case the legacy fixture is for.
           goalMode: spec.goalMode === undefined ? "target" : spec.goalMode,
           rateUnit: spec.rateUnit ?? "kg",
-          unit: spec.unit ?? "kg",
+          // The display unit picked for the two weight sensors in their entity
+          // settings. Only they can have one: they are the only weights with
+          // a device class, and number entities never convert a weight.
+          displayUnit: spec.displayUnit ?? "kg",
           absent: new Set(spec.absent ?? []),
           pinned: new Set(Object.keys(spec.pin ?? {})),
           pinnedWeight: spec.pinnedWeight ?? null,
@@ -1741,9 +1752,7 @@
             friendly_name: `${spec.name} ${ENTITY_NAMES[LANG][key]}`,
           };
           if (meta.unit) {
-            attributes.unit_of_measurement = meta.unit.startsWith("kg")
-              ? meta.unit.replace("kg", goal.unit)
-              : meta.unit;
+            attributes.unit_of_measurement = DISPLAYED.has(key) ? goal.displayUnit : meta.unit;
           }
           if (meta.precision !== undefined) attributes.display_precision = meta.precision;
           if (meta.deviceClass) attributes.device_class = meta.deviceClass;
@@ -1963,12 +1972,13 @@
       defineGoal({
         slug: "noor",
         name: "Noor",
-        unit: "lb",
-        startWeight: 190.0,
-        targetWeight: 175.0,
+        // Weights stay kilograms everywhere but in the two weight sensors.
+        displayUnit: "lb",
+        startWeight: 86.2,
+        targetWeight: 79.4,
         startDate: ago(95),
         endDate: ago(5),
-        measurements: walk({ seed: "noor", days: 95, every: 2, from: 190, to: 178.4 }),
+        measurements: walk({ seed: "noor", days: 95, every: 2, from: 86.2, to: 80.9 }),
       });
 
       defineGoal({
@@ -2348,7 +2358,7 @@
         },
         {
           id: "ended",
-          note: "end date in the past · pounds, not kilograms",
+          note: "end date in the past · the weight sensor set to pounds, the card in kg",
           config: { type: CARD, entity: "sensor.noor_status" },
         },
         {

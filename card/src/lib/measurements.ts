@@ -15,6 +15,7 @@
  */
 
 import { DOMAIN } from "../const";
+import { attributeOf, kilogramsPer } from "./format";
 import type { HomeAssistant, Measurement } from "../types";
 
 interface CacheEntry {
@@ -87,10 +88,14 @@ async function viaHistory(
     significant_changes_only: false,
   });
 
+  // The recorder keeps the state as shown, so a sensor set to pounds has its
+  // history in pounds. Turned back with the unit it has now: the rows carry
+  // no unit, and asking for attributes would send every one of them again.
+  const factor = kilogramsPer(attributeOf<string>(hass, entityId, "unit_of_measurement"));
   const rows = response?.[entityId] ?? [];
   const out: Measurement[] = [];
   for (const row of rows) {
-    const v = Number(row.s);
+    const v = Number(row.s) * factor;
     const t = typeof row.lu === "number" ? row.lu * 1000 : NaN;
     if (Number.isFinite(v) && Number.isFinite(t)) {
       out.push({ t, v });

@@ -10,7 +10,15 @@
  * empty, so a list can name badges that only some goals have.
  */
 
-import { formatRelative, formatSigned, isUsable, stateOf } from "./format";
+import {
+  formatNumber,
+  formatRelative,
+  formatSigned,
+  isOtherMass,
+  isUsable,
+  kilogramsOf,
+  stateOf,
+} from "./format";
 import { entityLabel, formatState, localize } from "../localize";
 import type { GoalModel } from "./goal";
 import type { BadgeConfig, BuiltinBadge, HomeAssistant } from "../types";
@@ -138,6 +146,9 @@ function builtinBadge(
     }
     const unit = (state!.attributes.unit_of_measurement as string) ?? "";
     text = `${formatSigned(hass, value, 1)}${unit ? ` ${unit}` : ""}`;
+  } else if (isOtherMass(state!.attributes.unit_of_measurement as string | undefined)) {
+    // A weight sensor set to another unit, shown in kilograms like the rest.
+    text = `${formatNumber(hass, kilogramsOf(hass, entityId), 1)} kg`;
   } else {
     text = formatState(hass, state);
   }

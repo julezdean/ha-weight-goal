@@ -11,8 +11,8 @@ import {
   numberOf,
   stateOf,
   textOf,
+  kilogramsOf,
   timestampOf,
-  unitOf,
 } from "./format";
 import type { HassEntityState } from "../types";
 
@@ -147,8 +147,9 @@ export function readGoal(
     trendWindowDays:
       attributeOf<number>(hass, e.status, "trend_window_days") ?? null,
 
-    unit: unitOf(hass, e.weight ?? e.start_weight),
-    currentWeight: numberOf(hass, e.weight),
+    // Kilograms, always: see `kilogramsOf`.
+    unit: "kg",
+    currentWeight: kilogramsOf(hass, e.weight),
     lastMeasurement,
     measurementSource: attributeOf<string>(hass, e.weight, "source") ?? null,
 
@@ -157,7 +158,7 @@ export function readGoal(
     startDate,
     endDate,
 
-    plannedToday: numberOf(hass, e.target_weight_today),
+    plannedToday: kilogramsOf(hass, e.target_weight_today),
     deviation: numberOf(hass, e.deviation),
     trend: numberOf(hass, e.trend),
     remaining: numberOf(hass, e.remaining),

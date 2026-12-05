@@ -841,12 +841,14 @@ instead.
   term history graph.
 - **`projected_date` is a straight line through the last two weeks.** It is not
   a forecast, and it is unavailable when the recent trend runs against the goal.
-- **Weights are kilograms.** Display converts to your unit system, but the
-  source entity and the services expect kilograms.
-- **The rate is always `kg/w`.** Home Assistant has no device class for mass
-  per time, so the change per week is not converted along with the other
-  weights. On an imperial instance the weights show as pounds while the rate
-  stays in kilograms per week. A change in percent does not have this problem.
+- **Weights are kilograms.** The integration computes in kilograms, the source
+  entity and the actions expect them, and the card shows them. Home Assistant
+  does not switch them to pounds on an imperial instance. Only
+  `sensor.<name>_weight` and `sensor.<name>_target_weight_today` can be set to
+  another unit in their entity settings, the only weights with a device class;
+  the card turns those back into kilograms, so it never shows two units at once.
+  The number entities, the deviation, the trend and the change per week stay in
+  kilograms.
 - **Time dependent behaviour across real days** has been verified with a frozen
   clock in the test suite, not by running for weeks.
 
@@ -952,10 +954,11 @@ That serves the repository over HTTP on port 8765 — ES modules do not load ove
 
 Fifty-four cards, covering every status, all three goal modes, a range of the
 change in kilograms and in percent, a goal list, both measurement
-sources, all three ways the card discovers entities, a goal in pounds, the empty
-states (no goal, never weighed, entities missing) and the broken ones (writes
-rejected, readings unavailable, dangling anchor, config that throws). Each one
-is repeated in a 280px column, below the card's own 300 and 320px breakpoints.
+sources, all three ways the card discovers entities, a weight sensor set to
+pounds, the empty states (no goal, never weighed, entities missing) and the
+broken ones (writes rejected, readings unavailable, dangling anchor, config
+that throws). Each one is repeated in a 280px column, below the card's own 300
+and 320px breakpoints.
 
 **What is faked**, and nothing else:
 
