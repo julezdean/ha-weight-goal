@@ -244,7 +244,7 @@ export class WgNewGoal extends LitElement {
       await hass.callService(DOMAIN, "create_goal", data, { entity_id: target });
       this._close();
     } catch (error) {
-      this._error = errorMessage(hass, error);
+      this._error = await errorMessage(hass, error);
     } finally {
       this._busy = false;
     }

@@ -110,7 +110,7 @@
           "data_description": {
             "end_date": "The last day counts towards the goal in full.",
             "rate_unit": "In percent the change applies to the weight the plan has reached, week by week, so the plan bends.",
-            "rate_per_week": "Negative to lose weight, positive to gain. 0 holds the weight.",
+            "rate_per_week": "Negative to lose weight, positive to gain. 0 holds the weight. For an open end only the size counts: the target weight says which way it goes.",
             "rate_per_week_fast": "Leave empty for a single value. With a second value, everything between the two counts as on plan; the order does not matter.",
             "tolerance": "How far the weight may deviate from the plan before the status changes. A goal that ends at most this far from its target counts as reached.",
             "overdue_days": "Days without a measurement before the reminder fires. 0 switches the reminder off."
@@ -123,7 +123,7 @@
         "reserved_name": "This name is reserved for \"no goal\".",
         "invalid_dates": "The end date must be at least one day after the start date.",
         "rate_crosses_zero": "Both ends of the range must point the same way; 0 is allowed at one end.",
-        "open_end_rate": "The change has to lead to the target weight: not 0, and in its direction.",
+        "open_end_rate": "No change reaches the target weight this way: the change must not be 0, and the target weight must differ from the start weight.",
         "open_end_too_long": "At this change the target would take more than ten years."
       },
       "abort": {
@@ -347,7 +347,7 @@
         },
         "rate_per_week": {
           "name": "Change per week",
-          "description": "Change per week in kg; required, in kg or in percent, when the goal is defined by its change. Negative to lose weight."
+          "description": "Change per week in kg; required, in kg or in percent, when the goal is defined by its change. Negative to lose weight; for an open end only the size counts."
         },
         "rate_per_week_fast": {
           "name": "Change per week, range up to",
@@ -521,7 +521,7 @@
       "message": "Both ends of the range of the change must point the same way; 0 is allowed at one end."
     },
     "open_end_rate": {
-      "message": "The change has to lead to the target weight: not 0, and in its direction."
+      "message": "No change reaches the target weight this way: the change must not be 0, and the target weight must differ from the start weight."
     },
     "open_end_too_long": {
       "message": "At this change the target would take more than ten years."

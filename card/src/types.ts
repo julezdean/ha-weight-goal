@@ -57,6 +57,12 @@ export interface HomeAssistant {
   ): Promise<{ response?: unknown }>;
   formatEntityState?(state: HassEntityState, value?: string): string;
   localize(key: string, ...args: unknown[]): string;
+  /** Loads one category of an integration's backend translations, and
+   * answers with a localize function that knows them. */
+  loadBackendTranslation?(
+    category: string,
+    integration?: string | string[],
+  ): Promise<(key: string, values?: Record<string, unknown>) => string>;
 }
 
 /** Every entity key the integration creates, grouped by its domain. */

@@ -205,7 +205,7 @@ export class WgGoalEditor extends LitElement {
       await this.hass.callService("select", "select_option", { option }, { entity_id: entityId });
       this._error = null;
     } catch (error) {
-      this._error = errorMessage(this.hass, error);
+      this._error = await errorMessage(this.hass, error);
     }
   }
 
@@ -218,7 +218,7 @@ export class WgGoalEditor extends LitElement {
       await this.hass.callService("number", "set_value", { value }, { entity_id: entityId });
       this._error = null;
     } catch (error) {
-      this._error = errorMessage(this.hass, error);
+      this._error = await errorMessage(this.hass, error);
     }
   }
 
@@ -230,7 +230,7 @@ export class WgGoalEditor extends LitElement {
       await this.hass.callService("date", "set_value", { date: value }, { entity_id: entityId });
       this._error = null;
     } catch (error) {
-      this._error = errorMessage(this.hass, error);
+      this._error = await errorMessage(this.hass, error);
     }
   }
 

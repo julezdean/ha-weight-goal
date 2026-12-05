@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import "../src/components/wg-goal-editor";
 import "../src/components/wg-goals";
 import "../src/components/wg-new-goal";
+import { errorMessage } from "../src/components/wg-actions";
 import { readGoal, readGoals } from "../src/lib/goal";
 import type { GoalContext, HomeAssistant } from "../src/types";
 
@@ -300,6 +301,87 @@ describe("adding a goal from the card", () => {
     await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
     expect(root.querySelector(".error")!.textContent).toContain("already has this name");
     expect(root.querySelector("form")).not.toBeNull();
+  });
+
+  it("shows a refusal in the user's language, not the English message", async () => {
+    const { hass, root, el } = await openForm();
+    // The shape Home Assistant rejects with: an English message behind the
+    // websocket's prefix, and the key to translate it.
+    (hass.callService as ReturnType<typeof vi.fn>).mockRejectedValueOnce({
+      code: "service_validation_error",
+      message: "Validation error: The change has to lead to the target weight.",
+      translation_domain: "weight_goal",
+      translation_key: "open_end_rate",
+      translation_placeholders: null,
+    });
+    const load = vi.fn(async () => (key: string) =>
+      key === "component.weight_goal.exceptions.open_end_rate.message"
+        ? "Gib eine Änderung pro Woche ungleich 0 an."
+        : "",
+    );
+    (hass as { loadBackendTranslation?: unknown }).loadBackendTranslation = load;
+    const inputs = [...root.querySelectorAll("input")] as HTMLInputElement[];
+    await type(el, inputs[0], "Spring");
+    await type(el, inputs[3], "2027-01-31");
+    await type(el, inputs[4], "75");
+    await submit(el, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
+    expect(load).toHaveBeenCalledWith("exceptions", "weight_goal");
+    const text = root.querySelector(".error")!.textContent!;
+    expect(text).toContain("Gib eine Änderung pro Woche ungleich 0 an.");
+    expect(text).not.toContain("Validation error");
+  });
+});
+
+describe("the message of a failed action", () => {
+  const hass = { language: "en", locale: { language: "en" } } as unknown as HomeAssistant;
+
+  it("falls back to the message when there is no key", async () => {
+    expect(await errorMessage(hass, new Error("Entity not found"))).toBe("Entity not found");
+  });
+
+  it("falls back to the message when the translation is missing", async () => {
+    const withLoader = {
+      ...hass,
+      loadBackendTranslation: async () => () => "",
+    } as unknown as HomeAssistant;
+    const error = { message: "Validation error: refused", translation_domain: "weight_goal", translation_key: "nope" };
+    expect(await errorMessage(withLoader, error)).toBe("Validation error: refused");
+  });
+
+  it("falls back to the message when loading the translations fails", async () => {
+    const failing = {
+      ...hass,
+      loadBackendTranslation: async () => {
+        throw new Error("offline");
+      },
+    } as unknown as HomeAssistant;
+    const error = { message: "refused", translation_domain: "weight_goal", translation_key: "x" };
+    expect(await errorMessage(failing, error)).toBe("refused");
+  });
+
+  it("passes the placeholders on", async () => {
+    const seen: unknown[] = [];
+    const withLoader = {
+      ...hass,
+      loadBackendTranslation: async () => (_key: string, values?: unknown) => {
+        seen.push(values);
+        return "translated";
+      },
+    } as unknown as HomeAssistant;
+    const error = {
+      message: "x",
+      translation_domain: "weight_goal",
+      translation_key: "other_rate_unit",
+      translation_placeholders: { unit: "percent" },
+    };
+    expect(await errorMessage(withLoader, error)).toBe("translated");
+    expect(seen).toEqual([{ unit: "percent" }]);
+  });
+
+  it("says something even without a message", async () => {
+    expect(await errorMessage(hass, {})).not.toBe("");
   });
 });
 

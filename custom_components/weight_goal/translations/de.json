@@ -110,7 +110,7 @@
           "data_description": {
             "end_date": "Der letzte Tag zählt voll zum Ziel.",
             "rate_unit": "In Prozent gilt die Änderung für das Gewicht, das der Plan erreicht hat, Woche für Woche; der Plan wird dadurch zur Kurve.",
-            "rate_per_week": "Negativ zum Abnehmen, positiv zum Zunehmen. 0 hält das Gewicht.",
+            "rate_per_week": "Negativ zum Abnehmen, positiv zum Zunehmen. 0 hält das Gewicht. Beim offenen Ende zählt nur der Betrag: Das Zielgewicht gibt die Richtung vor.",
             "rate_per_week_fast": "Leer lassen für einen einzelnen Wert. Mit einem zweiten Wert gilt alles dazwischen als im Plan; die Reihenfolge ist egal.",
             "tolerance": "Wie weit das Gewicht vom Plan abweichen darf, bevor sich der Status ändert. Ein Ziel, das höchstens so weit vom Zielgewicht entfernt endet, gilt als erreicht.",
             "overdue_days": "Tage ohne Messung, bis die Erinnerung ausgelöst wird. 0 schaltet die Erinnerung ab."
@@ -123,7 +123,7 @@
         "reserved_name": "Dieser Name steht für „kein Ziel“ und ist vergeben.",
         "invalid_dates": "Das Enddatum muss mindestens einen Tag nach dem Startdatum liegen.",
         "rate_crosses_zero": "Beide Enden der Spanne müssen in dieselbe Richtung zeigen; 0 ist an einem Ende erlaubt.",
-        "open_end_rate": "Die Änderung muss zum Zielgewicht führen: nicht 0 und in seine Richtung.",
+        "open_end_rate": "So führt keine Änderung zum Zielgewicht: Die Änderung darf nicht 0 sein, und das Zielgewicht muss sich vom Startgewicht unterscheiden.",
         "open_end_too_long": "Mit dieser Änderung würde das Ziel mehr als zehn Jahre dauern."
       },
       "abort": {
@@ -347,7 +347,7 @@
         },
         "rate_per_week": {
           "name": "Änderung pro Woche",
-          "description": "Änderung pro Woche in kg; nötig, in kg oder in Prozent, wenn das Ziel über die Änderung festgelegt wird. Negativ zum Abnehmen."
+          "description": "Änderung pro Woche in kg; nötig, in kg oder in Prozent, wenn das Ziel über die Änderung festgelegt wird. Negativ zum Abnehmen; beim offenen Ende zählt nur der Betrag."
         },
         "rate_per_week_fast": {
           "name": "Änderung pro Woche, Spanne bis",
@@ -521,7 +521,7 @@
       "message": "Beide Enden der Spanne der Änderung müssen in dieselbe Richtung zeigen; 0 ist an einem Ende erlaubt."
     },
     "open_end_rate": {
-      "message": "Die Änderung muss zum Zielgewicht führen: nicht 0 und in seine Richtung."
+      "message": "So führt keine Änderung zum Zielgewicht: Die Änderung darf nicht 0 sein, und das Zielgewicht muss sich vom Startgewicht unterscheiden."
     },
     "open_end_too_long": {
       "message": "Mit dieser Änderung würde das Ziel mehr als zehn Jahre dauern."

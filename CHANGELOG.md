@@ -20,7 +20,9 @@ All notable changes to this project are documented here. The format follows
   `number.<name>_rate_percent_per_week_fast` hold the ends.
 - A third goal mode, open end: target weight and change per week given, the
   end date calculated. With a range the end date is a range too, from the
-  `end_date_fast` attribute to `date.<name>_end_date`.
+  `end_date_fast` attribute to `date.<name>_end_date`. Only the size of the
+  change counts there, since the target says which way it goes: 0.5 to 1 %
+  a week loses weight on a target below the start weight.
 - With a range in the change per week and end date mode, the target is a
   range; `number.<name>_target_weight` carries the fast end as
   `target_weight_fast`.
@@ -46,6 +48,13 @@ All notable changes to this project are documented here. The format follows
   Without a range nothing changes.
 - With a range, `ahead` shows in purple in the card rather than in the success
   colour: the fast end says faster is not wanted.
+
+### Fixed
+
+- The card shows the integration's refusals in the user's language. It showed
+  the English text Home Assistant puts in an error, behind "Validation error:",
+  rather than looking up the translation the error names, as Home Assistant's
+  own error messages do.
 
 ## [0.11.0] - 2026-11-13
 

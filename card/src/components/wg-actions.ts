@@ -199,7 +199,7 @@ export class WgActions extends LitElement {
       // reading, and a stale one would quietly backdate the next.
       this._dayDraft = today;
     } catch (error) {
-      this._error = errorMessage(this.hass, error);
+      this._error = await errorMessage(this.hass, error);
     } finally {
       this._busy = false;
     }
@@ -258,21 +258,48 @@ export class WgActions extends LitElement {
   ];
 }
 
+interface ServiceError {
+  message?: unknown;
+  translation_domain?: string;
+  translation_key?: string;
+  translation_placeholders?: Record<string, unknown> | null;
+}
+
 /**
- * Home Assistant's own error messages are already translated, so they are
- * preferred over anything the card could say; only the fallback is ours.
+ * The message of a failed action, in the user's language.
+ *
+ * The `message` of an error is not translated: Home Assistant renders an
+ * exception's text in English whatever the language, and the websocket puts
+ * "Validation error: " in front of a refused value. It sends the translation
+ * key alongside, and the frontend's own error toast looks that up in the
+ * integration's `exceptions` translations; so does this. The plain message is
+ * the fallback for an error that has no key, and the card's own text the one
+ * for an error without even a message.
  */
-export function errorMessage(
+export async function errorMessage(
   hass: HomeAssistant | undefined,
   error: unknown,
-): string {
-  if (error && typeof error === "object" && "message" in error) {
-    const message = String((error as { message: unknown }).message);
-    if (message) {
-      return message;
+): Promise<string> {
+  const failure: ServiceError | null =
+    error && typeof error === "object" ? (error as ServiceError) : null;
+  const domain = failure?.translation_domain;
+  const key = failure?.translation_key;
+  if (domain && key && hass?.loadBackendTranslation) {
+    try {
+      const translate = await hass.loadBackendTranslation("exceptions", domain);
+      const text = translate(
+        `component.${domain}.exceptions.${key}.message`,
+        failure?.translation_placeholders ?? undefined,
+      );
+      if (text) {
+        return text;
+      }
+    } catch {
+      // No translation to be had; the message below still says what failed.
     }
   }
-  return localize(hass, "actions.failed");
+  const message = failure?.message ? String(failure.message) : "";
+  return message || localize(hass, "actions.failed");
 }
 
 declare global {

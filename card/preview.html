@@ -913,6 +913,15 @@
         return weeks > 0 ? weeks : null;
       }
 
+      /** Like `open_end_rate`: an open end takes the size of the change and
+       * the direction from its target. */
+      function openEndRate(startWeight, targetWeight, rate) {
+        if (rate === null || rate === undefined) return rate;
+        if (startWeight === null || targetWeight === null) return rate;
+        const sign = directionSign(directionOf(startWeight, targetWeight));
+        return sign === 0 ? rate : Math.abs(rate) * sign || 0;
+      }
+
       /** Like `end_date_after`: the end day counts in full. */
       function endDateAfter(startIso, weeks) {
         const days = Math.ceil(round(weeks * 7, 6));
@@ -1302,6 +1311,10 @@
         if (mode !== "open_end" && data.end_date <= startDate) {
           throw serviceError("The end date must be at least one day after the start date.");
         }
+        if (mode === "open_end") {
+          rate = openEndRate(startWeight, data.target_weight, rate);
+          rateFast = openEndRate(startWeight, data.target_weight, rateFast);
+        }
         if (rateFast !== null && Math.abs(rateFast) < Math.abs(rate)) [rate, rateFast] = [rateFast, rate];
         const percent = unit === "percent";
         let targetWeight = data.target_weight ?? null;
@@ -1497,6 +1510,13 @@
         const [slowKey, fastKey] = RATE_KEYS[goal.rateUnit];
         if (key !== slowKey && key !== fastKey) {
           throw serviceError(`The goal plans its change in ${goal.rateUnit}.`);
+        }
+        if (mode === "open_end") {
+          value = openEndRate(
+            numberState(entityId(goal.slug, "start_weight")),
+            numberState(entityId(goal.slug, "target_weight")),
+            value,
+          );
         }
         let slow = numberState(entityId(goal.slug, slowKey));
         let other = numberState(entityId(goal.slug, fastKey)) ?? slow;

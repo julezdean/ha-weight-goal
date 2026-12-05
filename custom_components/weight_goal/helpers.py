@@ -228,6 +228,29 @@ def end_date_after(start: date, weeks: float) -> date:
     return start + timedelta(days=max(2, days) - 1)
 
 
+def open_end_rate(goal: Mapping[str, Any], rate: float | None) -> float | None:
+    """A change per week of an open end goal, pointed at its target.
+
+    Start and target weight already say which way the goal goes, so only the
+    size of the change is asked for: 0.5 to 1 % a week means losing it on a
+    goal below the start weight. The sign typed is dropped rather than refused,
+    which is what someone who writes "lose 0.5 kg a week" means. Unchanged
+    while start or target is missing, or when they are the same and there is
+    no way to go; ``goal_error`` says so then.
+    """
+    if rate is None:
+        return None
+    start_weight = _number(goal.get(CONF_START_WEIGHT))
+    target = _number(goal.get(CONF_TARGET_WEIGHT))
+    if start_weight is None or target is None:
+        return rate
+    sign = direction_sign(direction_of(start_weight, target))
+    if sign == 0:
+        return rate
+    # ``or 0.0`` keeps a zero from turning into -0.0.
+    return abs(rate) * sign or 0.0
+
+
 def normalise_goal(goal: Mapping[str, Any]) -> dict[str, Any]:
     """Fill in the derived values so start, target, change and dates agree.
 
@@ -262,6 +285,11 @@ def normalise_goal(goal: Mapping[str, Any]) -> dict[str, Any]:
 
     slow = _number(merged.get(slow_key))
     fast = _number(merged.get(fast_key))
+    if mode == MODE_OPEN_END:
+        slow, fast = (
+            open_end_rate(merged, slow),
+            open_end_rate(merged, fast),
+        )
     if slow is None:
         slow, fast = fast, None
     if slow is not None and fast is not None and abs(fast) < abs(slow):

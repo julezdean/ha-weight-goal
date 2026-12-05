@@ -275,11 +275,12 @@ def test_an_open_end_in_percent_takes_the_logarithm() -> None:
             (CONF_RATE_PER_WEEK, "open_end_rate"),
         ),
         (
+            # Start and target the same: there is no way for a change to go.
             {
                 CONF_GOAL_MODE: MODE_OPEN_END,
                 CONF_START_WEIGHT: 80.0,
-                CONF_TARGET_WEIGHT: 75.0,
-                CONF_RATE_PER_WEEK: 0.5,
+                CONF_TARGET_WEIGHT: 80.0,
+                CONF_RATE_PER_WEEK: -0.5,
             },
             (CONF_RATE_PER_WEEK, "open_end_rate"),
         ),
@@ -297,6 +298,44 @@ def test_an_open_end_in_percent_takes_the_logarithm() -> None:
 )
 def test_a_change_that_cannot_work_is_named(goal: dict, error) -> None:
     assert goal_error(normalise_goal(goal)) == error
+
+
+@pytest.mark.parametrize(
+    ("target", "typed", "stored"),
+    [
+        # Losing: a size typed without its sign points down.
+        (75.0, (0.25, 0.5), (-0.25, -0.5)),
+        # Mixed signs are sizes too, not a range across zero.
+        (75.0, (0.25, -0.5), (-0.25, -0.5)),
+        # Gaining: a negative size points up.
+        (85.0, (-0.25, -0.5), (0.25, 0.5)),
+        (85.0, (0.25, None), (0.25, None)),
+    ],
+)
+def test_an_open_end_takes_the_direction_from_its_target(
+    target: float, typed: tuple, stored: tuple
+) -> None:
+    goal = {
+        CONF_GOAL_MODE: MODE_OPEN_END,
+        CONF_START_WEIGHT: 80.0,
+        CONF_START_DATE: "2026-03-01",
+        CONF_TARGET_WEIGHT: target,
+        CONF_RATE_PER_WEEK: typed[0],
+    }
+    if typed[1] is not None:
+        goal[CONF_RATE_PER_WEEK_FAST] = typed[1]
+    goal = normalise_goal(goal)
+    assert goal_error(goal) is None
+    assert goal[CONF_RATE_PER_WEEK] == stored[0]
+    assert goal.get(CONF_RATE_PER_WEEK_FAST) == stored[1]
+    assert CONF_END_DATE in goal
+
+
+def test_a_goal_planned_by_its_change_keeps_the_sign_typed() -> None:
+    """Without a target nothing else says which way the goal goes."""
+    goal = normalise_goal(_rate_goal(**{CONF_RATE_PER_WEEK: 0.25}))
+    assert goal[CONF_RATE_PER_WEEK] == 0.25
+    assert goal[CONF_TARGET_WEIGHT] > 80.0
 
 
 # ---------------------------------------------------------------------------
@@ -604,6 +643,59 @@ async def test_create_goal_with_an_open_end(hass: HomeAssistant, frozen) -> None
     assert _state(hass, "select.julien_active_goal") == "Steady"
 
 
+async def test_create_goal_with_an_open_end_takes_sizes(
+    hass: HomeAssistant, frozen
+) -> None:
+    """The case from the card: 0.5 to 1 % a week, down to a lower target."""
+    entry = make_entry(hass)
+    await _setup(hass, entry)
+    response = await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CREATE_GOAL,
+        {
+            **ANCHOR,
+            CONF_NAME: "Cut",
+            CONF_GOAL_MODE: MODE_OPEN_END,
+            CONF_START_WEIGHT: 72.514,
+            CONF_TARGET_WEIGHT: 66.0,
+            CONF_RATE_PERCENT_PER_WEEK: 0.5,
+            CONF_RATE_PERCENT_PER_WEEK_FAST: 1,
+        },
+        blocking=True,
+        return_response=True,
+    )
+    await hass.async_block_till_done()
+    (goal_id,) = response["goals"].values()
+    data = goal_data(entry, goal_id)
+    assert data[CONF_RATE_PERCENT_PER_WEEK] == -0.5
+    assert data[CONF_RATE_PERCENT_PER_WEEK_FAST] == -1.0
+    assert data[CONF_END_DATE] > data[CONF_END_DATE_FAST]
+
+
+async def test_an_open_end_number_takes_a_size(hass: HomeAssistant, frozen) -> None:
+    """A size typed into one end moves that end, it does not flip the range."""
+    entry = _entry(
+        hass,
+        **{
+            CONF_GOAL_MODE: MODE_OPEN_END,
+            CONF_END_DATE: None,
+            CONF_TARGET_WEIGHT: 75.0,
+            CONF_RATE_PER_WEEK: -0.25,
+            CONF_RATE_PER_WEEK_FAST: -0.5,
+        },
+    )
+    await _setup(hass, entry)
+    await _set(hass, "number.julien_rate_per_week_fast", 0.75)
+    data = goal_data(entry)
+    assert (data[CONF_RATE_PER_WEEK], data[CONF_RATE_PER_WEEK_FAST]) == (-0.25, -0.75)
+
+    # Past the fast end, it takes the fast end along, as with a sign.
+    await _set(hass, "number.julien_rate_per_week", 1.0)
+    data = goal_data(entry)
+    assert data[CONF_RATE_PER_WEEK] == -1.0
+    assert CONF_RATE_PER_WEEK_FAST not in data
+
+
 async def test_create_goal_needs_what_its_mode_is_planned_by(
     hass: HomeAssistant, frozen
 ) -> None:
@@ -696,6 +788,28 @@ async def test_the_dialog_asks_an_open_end_for_no_end_date(
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert _new_goal(entry)[CONF_END_DATE] == TEN_WEEKS_END
+
+
+async def test_the_dialog_takes_sizes_for_an_open_end(
+    hass: HomeAssistant, frozen
+) -> None:
+    entry = make_entry(hass)
+    await _setup(hass, entry)
+    result = await _flow(
+        hass,
+        entry,
+        MODE_OPEN_END,
+        {
+            CONF_START_WEIGHT: 80.0,
+            CONF_START_DATE: "2026-03-01",
+            CONF_TARGET_WEIGHT: 75.0,
+            CONF_RATE_UNIT: RATE_UNIT_KG,
+            CONF_RATE_PER_WEEK: 0.5,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert _new_goal(entry)[CONF_RATE_PER_WEEK] == -0.5
     assert _new_goal(entry)[CONF_END_DATE] == TEN_WEEKS_END
 
 

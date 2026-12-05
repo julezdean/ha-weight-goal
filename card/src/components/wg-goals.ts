@@ -159,7 +159,7 @@ export class WgGoals extends LitElement {
       );
       this._error = null;
     } catch (error) {
-      this._error = errorMessage(this.hass, error);
+      this._error = await errorMessage(this.hass, error);
     }
   }
 

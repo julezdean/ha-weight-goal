@@ -102,7 +102,7 @@ it.
 | Start weight, start and end date | Today and the latest weight are suggested, nothing more. The end day counts towards the goal in full. |
 | Target weight, end date | Whichever the goal is defined by. |
 | Unit of the change | Kilograms or percent of the weight per week. Not asked when the goal is defined by target weight and end date; that change is always in kilograms. |
-| Change per week, range up to | The change per week, and optionally the other end of a range. Negative loses, positive gains. Leave **Range up to** empty for a single value. |
+| Change per week, range up to | The change per week, and optionally the other end of a range. Negative loses, positive gains. Leave **Range up to** empty for a single value. For an open end only the size counts: the target weight says which way it goes, so 0.5 to 1 is fine for losing. |
 | On track tolerance | How far you may deviate from the plan before the status changes, 0.5 kg unless the active goal has another. A goal that ends at most this far from its target counts as reached. |
 | Remind after | Days without a measurement before the reminder fires, 3 unless the active goal has another. **0 switches it off**, together with its event and action. Without an active goal there is no reminder. |
 
@@ -328,8 +328,9 @@ response holds the id of the new goal.
 The action refuses what the dialog refuses: a name another goal of the person
 already has, the name `none`, an end date that is not after the start date, a
 missing goal value, a range whose ends lie on both sides of zero, an open end
-whose change leads away from the target or takes longer than ten years, and a
-missing start weight before the first reading.
+whose change is 0, whose target is its start weight or that takes longer than
+ten years, and a missing start weight before the first reading. An open end
+takes the change without its sign, like the dialog.
 
 ### Removing a wrong measurement
 

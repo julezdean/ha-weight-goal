@@ -123,6 +123,7 @@ from .helpers import (
     linear_rate,
     next_local_midnight,
     normalise_goal,
+    open_end_rate,
     parse_date,
     wall_clock,
 )
@@ -1233,6 +1234,10 @@ class WeightGoalManager:
                 translation_key="other_rate_unit",
                 translation_placeholders={"unit": goal_rate_unit(goal.data)},
             )
+        if mode == MODE_OPEN_END:
+            # Pointed at the target first, so a size typed without its sign
+            # moves the handle it was meant for rather than flipping the range.
+            value = open_end_rate(goal.data, value)
         slow, other = goal_rates(goal.data)
         if slow is None or other is None:
             slow = other = value
