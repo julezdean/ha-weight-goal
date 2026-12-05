@@ -565,6 +565,11 @@
           start_weight: "Start weight",
           target_weight: "Target weight",
           rate_per_week: "Change per week",
+          rate_per_week_fast: "Change per week, range up to",
+          rate_percent_per_week: "Change per week in percent",
+          rate_percent_per_week_fast: "Change per week in percent, range up to",
+          rate_unit: "Unit of the change",
+          trend_percent: "Trend per week in percent",
           tolerance: "Tolerance",
           overdue_days: "Remind after",
           manual_weight: "Weight to record",
@@ -588,6 +593,11 @@
           start_weight: "Startgewicht",
           target_weight: "Zielgewicht",
           rate_per_week: "Änderung pro Woche",
+          rate_per_week_fast: "Änderung pro Woche, Spanne bis",
+          rate_percent_per_week: "Änderung pro Woche in Prozent",
+          rate_percent_per_week_fast: "Änderung pro Woche in Prozent, Spanne bis",
+          rate_unit: "Einheit der Änderung",
+          trend_percent: "Trend pro Woche in Prozent",
           tolerance: "Toleranz",
           overdue_days: "Erinnern nach",
           manual_weight: "Gewicht zum Erfassen",
@@ -637,6 +647,10 @@
         target_weight: { domain: "number", unit: "kg", precision: 1, min: 20, max: 300, step: 0.1 },
         // number.py sets "<mass>/w", not the plain mass unit.
         rate_per_week: { domain: "number", unit: "kg/w", precision: 2, min: -3, max: 3, step: 0.01 },
+        rate_per_week_fast: { domain: "number", unit: "kg/w", precision: 2, min: -3, max: 3, step: 0.01 },
+        rate_percent_per_week: { domain: "number", unit: "%/w", precision: 2, min: -5, max: 5, step: 0.01 },
+        rate_percent_per_week_fast: { domain: "number", unit: "%/w", precision: 2, min: -5, max: 5, step: 0.01 },
+        rate_unit: { domain: "select" },
         tolerance: { domain: "number", unit: "kg", precision: 1, min: 0, max: 20, step: 0.1 },
         overdue_days: { domain: "number", unit: "d", precision: 0, min: 0, max: 90, step: 1 },
         manual_weight: { domain: "number", unit: "kg", precision: 1, min: 20, max: 300, step: 0.1 },
@@ -648,6 +662,7 @@
         target_weight_today: { domain: "sensor", unit: "kg", precision: 2 },
         deviation: { domain: "sensor", unit: "kg", precision: 2 },
         trend: { domain: "sensor", unit: "kg", precision: 2 },
+        trend_percent: { domain: "sensor", unit: "%/w", precision: 2 },
         weight_progress: { domain: "sensor", unit: "%", precision: 0 },
         time_progress: { domain: "sensor", unit: "%", precision: 0 },
         remaining: { domain: "sensor", unit: "kg", precision: 2 },
@@ -867,64 +882,178 @@
         setState(entityId(goal.slug, key), value === null ? "unknown" : value, attributes);
       }
 
+      // --- the plan, as helpers.py draws it -------------------------------
+
+      /** Number entities of the change, per unit: slow end, fast end. */
+      const RATE_KEYS = {
+        kg: ["rate_per_week", "rate_per_week_fast"],
+        percent: ["rate_percent_per_week", "rate_percent_per_week_fast"],
+      };
+
+      /** Like `PlanLine.weight`: flat once the line has arrived. */
+      function lineWeight(line, startWeight, weeks) {
+        const elapsed = Math.min(Math.max(weeks, 0), line.weeks);
+        return line.percent
+          ? startWeight * (1 + line.rate / 100) ** elapsed
+          : startWeight + line.rate * elapsed;
+      }
+
+      /** Like `weeks_to_reach`: null when the change never arrives. */
+      function weeksToReach(startWeight, targetWeight, rate, percent) {
+        let weeks;
+        if (percent) {
+          const factor = 1 + rate / 100;
+          if (factor <= 0 || targetWeight <= 0 || startWeight <= 0) return null;
+          if (Math.abs(Math.log(factor)) < 1e-12) return null;
+          weeks = Math.log(targetWeight / startWeight) / Math.log(factor);
+        } else {
+          if (Math.abs(rate) < 1e-12) return null;
+          weeks = (targetWeight - startWeight) / rate;
+        }
+        return weeks > 0 ? weeks : null;
+      }
+
+      /** Like `end_date_after`: the end day counts in full. */
+      function endDateAfter(startIso, weeks) {
+        const days = Math.ceil(round(weeks * 7, 6));
+        return addDays(startIso, Math.max(2, days) - 1);
+      }
+
       function recompute(goal) {
         const id = (key) => entityId(goal.slug, key);
+        const mode = goal.goalMode ?? "target";
+        const unit = mode === "target" ? "kg" : goal.rateUnit;
+        const percent = unit === "percent";
 
         const startWeight = numberState(id("start_weight"));
         const startDate = textState(id("start_date"));
-        const endDate = textState(id("end_date"));
-
-        // Target weight and rate per week are two views of one thing, and the
-        // integration derives whichever one is not authoritative.
-        const days =
-          startDate && endDate
-            ? Math.round((zonedMidnight(endDate) - zonedMidnight(startDate)) / DAY) + 1
-            : null;
-        const weeks = days && days >= 1 ? days / 7 : null;
 
         // Like number.<name>_tolerance: the tolerance of the active goal.
         const tolerance = numberState(id("tolerance"));
         if (tolerance !== null) goal.tolerance = tolerance;
 
+        // Of target, change and end date the mode names two; the third is
+        // derived, the way normalise_goal does it.
         let targetWeight = numberState(id("target_weight"));
-        let rate = numberState(id("rate_per_week"));
-        if (goal.goalMode === "rate" && startWeight !== null && rate !== null && weeks) {
-          targetWeight = Math.round((startWeight + rate * weeks) * 10) / 10;
-          derive(goal, "target_weight", targetWeight);
-        } else if (goal.goalMode === "target" && startWeight !== null && targetWeight !== null && weeks) {
-          rate = Math.round(((targetWeight - startWeight) / weeks) * 100) / 100;
-          derive(goal, "rate_per_week", rate);
+        let endDate = textState(id("end_date"));
+        let targetWeightFast = null;
+        let endDateFast = null;
+        let rate = null;
+        let rateFast = null;
+        const weeksOf = (end) =>
+          startDate && end
+            ? (Math.round((zonedMidnight(end) - zonedMidnight(startDate)) / DAY) + 1) / 7
+            : null;
+
+        if (mode === "target") {
+          const weeks = weeksOf(endDate);
+          if (startWeight !== null && targetWeight !== null && weeks) {
+            rate = round((targetWeight - startWeight) / weeks, 4);
+            rateFast = rate;
+          }
+        } else {
+          const [slowKey, fastKey] = RATE_KEYS[unit];
+          rate = numberState(id(slowKey));
+          rateFast = numberState(id(fastKey)) ?? rate;
+          if (mode === "rate") {
+            const weeks = weeksOf(endDate);
+            if (startWeight !== null && rate !== null && weeks) {
+              const at = (r) => round(lineWeight({ rate: r, percent, weeks }, startWeight, weeks), 3);
+              targetWeight = at(rate);
+              derive(goal, "target_weight", targetWeight);
+              if (rateFast !== rate) targetWeightFast = at(rateFast);
+            }
+          } else if (startWeight !== null && startDate && targetWeight !== null && rate !== null) {
+            const slowWeeks = weeksToReach(startWeight, targetWeight, rate, percent);
+            endDate =
+              slowWeeks !== null && slowWeeks * 7 <= MAX_PROJECTION_DAYS
+                ? endDateAfter(startDate, slowWeeks)
+                : null;
+            if (!goal.absent.has("end_date")) setState(id("end_date"), endDate ?? "unknown");
+            const fastWeeks = weeksToReach(startWeight, targetWeight, rateFast, percent);
+            if (endDate && rateFast !== rate && fastWeeks !== null) {
+              endDateFast = endDateAfter(startDate, fastWeeks);
+            }
+          }
+        }
+        const hasRange = mode !== "target" && rate !== null && rateFast !== rate;
+
+        // The change entities: the unit's pair, the fast end not in target
+        // mode, the other unit's pair unavailable.
+        for (const [key, value] of [
+          ["rate_per_week", mode === "target" ? rate : percent ? "unavailable" : rate],
+          ["rate_per_week_fast", mode === "target" || percent ? "unavailable" : rateFast],
+          ["rate_percent_per_week", percent ? rate : "unavailable"],
+          ["rate_percent_per_week_fast", percent && mode !== "target" ? rateFast : "unavailable"],
+        ]) {
+          if (goal.absent.has(key) || goal.pinned.has(key)) continue;
+          // Before goal modes both were plain inputs; nothing was derived.
+          if (goal.goalMode === null) continue;
+          const shown = typeof value === "number" ? round(value, 2) : value ?? "unknown";
+          setState(id(key), goal.activeId === null ? "unavailable" : shown);
+        }
+        if (!goal.absent.has("rate_unit") && goal.activeId !== null) {
+          setState(id("rate_unit"), unit, { options: ["kg", "percent"], derived: mode === "target" });
         }
 
         const begin = startDate ? zonedMidnight(startDate) : null;
         const finish = endDate ? zonedMidnight(addDays(endDate, 1)) : null;
+        const goalWeeks = weeksOf(endDate);
         const hasGoal =
           startWeight !== null &&
           targetWeight !== null &&
+          rate !== null &&
           begin !== null &&
           finish !== null &&
           finish - begin >= DAY;
+
+        // The two lines; without a range they are one.
+        let slow = null;
+        let fast = null;
+        if (hasGoal) {
+          const reach = (r) =>
+            mode === "open_end"
+              ? Math.min(weeksToReach(startWeight, targetWeight, r, percent) ?? goalWeeks, goalWeeks)
+              : goalWeeks;
+          slow = { rate, percent: mode !== "target" && percent, weeks: reach(rate) };
+          fast = { rate: rateFast, percent: slow.percent, weeks: reach(rateFast) };
+        }
 
         const now = Date.now();
         const series = goal.measurements;
         const latest = series.length ? series[series.length - 1] : null;
         const current = goal.pinnedWeight ?? (latest ? latest.v : null);
 
-        const direction = hasGoal ? directionOf(startWeight, targetWeight) : null;
+        // The direction comes from the target, or from the fast end when the
+        // slow one holds the weight.
+        let direction = null;
+        if (hasGoal) {
+          direction = directionOf(startWeight, targetWeight);
+          if (direction === "maintain" && targetWeightFast !== null) {
+            direction = directionOf(startWeight, targetWeightFast);
+          }
+        }
         const sign = direction ? directionSign(direction) : 0;
 
         let planned = null;
+        let plannedFast = null;
         if (hasGoal) {
-          const span = finish - begin;
-          const fraction = Math.min(1, Math.max(0, (now - begin) / span));
-          planned = startWeight + (targetWeight - startWeight) * fraction;
+          const fraction = Math.min(1, Math.max(0, (now - begin) / (finish - begin)));
+          planned = lineWeight(slow, startWeight, fraction * goalWeeks);
+          plannedFast = lineWeight(fast, startWeight, fraction * goalWeeks);
         }
 
         // Before its first day a goal has no plan to be measured against.
         const upcoming = hasGoal && todayIso() < startDate;
-        if (upcoming) planned = null;
+        if (upcoming) planned = plannedFast = null;
 
-        const deviation = planned !== null && current !== null ? current - planned : null;
+        // Measured to the nearest line: inside the funnel is on plan.
+        let deviation = null;
+        if (planned !== null && current !== null) {
+          const low = Math.min(planned, plannedFast);
+          const high = Math.max(planned, plannedFast);
+          deviation = current > high ? current - high : current < low ? current - low : 0;
+        }
 
         let remaining = null;
         if (hasGoal && current !== null) {
@@ -949,13 +1078,26 @@
 
         // Trend: change across the window. The entity is unavailable, not
         // unknown, when the window is switched off.
+        const window = series.filter((m) => m.t >= now - goal.trendWindow * DAY);
         if (!goal.absent.has("trend") && !goal.pinned.has("trend")) {
           if (goal.trendWindow <= 0) {
             setState(id("trend"), "unavailable");
           } else {
-            const window = series.filter((m) => m.t >= now - goal.trendWindow * DAY);
             const trend = window.length >= 2 ? window[window.length - 1].v - window[0].v : null;
             setState(id("trend"), trend === null ? "unknown" : round(trend, 2));
+          }
+        }
+        // The same window per week, in percent of its first weight.
+        if (!goal.absent.has("trend_percent") && !goal.pinned.has("trend_percent")) {
+          if (goal.trendWindow <= 0) {
+            setState(id("trend_percent"), "unavailable");
+          } else {
+            const first = window[0];
+            const last = window[window.length - 1];
+            const span = window.length >= 2 ? (last.t - first.t) / DAY : 0;
+            const value =
+              span >= 1 && first.v > 0 ? (((last.v - first.v) / span) * 7 * 100) / first.v : null;
+            setState(id("trend_percent"), value === null ? "unknown" : round(value, 2));
           }
         }
 
@@ -989,17 +1131,21 @@
           status = "ended";
         } else if (current === null) {
           status = previous === "no_goal" || previous === "ended" ? "on_track" : previous;
-        } else if (sign !== 0 && (targetWeight - current) * sign <= 0) {
+        } else if (sign !== 0 && mode !== "rate" && (targetWeight - current) * sign <= 0) {
+          // A goal planned by its change is judged on its last day instead.
           status = "reached";
-        } else if (deviation === null) {
-          status = "on_track";
         } else {
           const band = goal.tolerance;
           if (sign === 0) {
-            status = Math.abs(deviation) <= band ? "on_track" : "behind";
+            const low = Math.min(planned, plannedFast);
+            const high = Math.max(planned, plannedFast);
+            status = current >= low - band && current <= high + band ? "on_track" : "behind";
+          } else if ((current - plannedFast) * sign > band) {
+            status = "ahead";
+          } else if ((current - planned) * sign < -band) {
+            status = "behind";
           } else {
-            const ahead = deviation * sign;
-            status = ahead > band ? "ahead" : ahead < -band ? "behind" : "on_track";
+            status = "on_track";
           }
         }
 
@@ -1007,7 +1153,9 @@
           source: latest?.source ?? null,
         });
         derive(goal, "last_measurement", latest ? new Date(latest.t).toISOString() : null);
-        derive(goal, "target_weight_today", planned === null ? null : round(planned, 2));
+        derive(goal, "target_weight_today", planned === null ? null : round(planned, 2), {
+          target_weight_today_fast: hasRange && plannedFast !== null ? round(plannedFast, 2) : null,
+        });
         derive(goal, "deviation", deviation === null ? null : round(deviation, 2));
         derive(goal, "remaining", remaining === null ? null : round(remaining, 2));
         derive(goal, "weight_progress", weightProgress === null ? null : round(weightProgress, 0));
@@ -1017,18 +1165,34 @@
           direction: direction,
           tolerance: goal.tolerance,
           goal_mode: goal.goalMode,
+          // Too new for an integration that predates goal modes.
+          ...(goal.goalMode === null
+            ? {}
+            : { rate_unit: unit, rate, rate_fast: rateFast, has_range: hasRange }),
           min_weight: 20,
           max_weight: 300,
           trend_window_days: goal.trendWindow,
           active_goal: activeEntry(goal)?.name ?? null,
         });
+        if (!goal.absent.has("target_weight")) {
+          setState(id("target_weight"), store.states[id("target_weight")].state, {
+            target_weight_fast: targetWeightFast,
+          });
+        }
+        if (!goal.absent.has("end_date")) {
+          setState(id("end_date"), store.states[id("end_date")].state, { end_date_fast: endDateFast });
+        }
 
         syncGoalList(goal, {
           startWeight,
           targetWeight,
-          ratePerWeek: rate,
+          targetWeightFast,
+          rateUnit: unit,
+          rate,
+          rateFast: hasRange ? rateFast : null,
           startDate,
           endDate,
+          endDateFast,
           tolerance: goal.tolerance,
           overdueDays: numberState(id("overdue_days")) ?? 3,
         });
@@ -1086,14 +1250,24 @@
             goal_mode: entry.goalMode,
             start_weight: entry.startWeight,
             target_weight: entry.targetWeight,
-            rate_per_week: entry.ratePerWeek,
+            target_weight_fast: entry.targetWeightFast ?? null,
+            rate_unit: entry.rateUnit ?? "kg",
+            ...rateFields(entry),
             start_date: entry.startDate,
             end_date: entry.endDate,
+            end_date_fast: entry.endDateFast ?? null,
             tolerance: entry.tolerance ?? 0.5,
             overdue_days: entry.overdueDays ?? 3,
             result: goalResult(goal, entry),
           })),
         });
+      }
+
+      /** The change of an entry under the keys of its unit, as goals_payload
+       * writes it: the other unit's keys are absent. */
+      function rateFields(entry) {
+        const [slowKey, fastKey] = RATE_KEYS[entry.rateUnit ?? "kg"];
+        return { [slowKey]: entry.rate ?? null, [fastKey]: entry.rateFast ?? null };
       }
 
       /** Like `async_create_goal` in manager.py, including its refusals. */
@@ -1112,24 +1286,49 @@
           throw serviceError("There is no weight yet to start from. Pass a start weight.");
         }
         const startDate = data.start_date ?? todayIso();
-        if (!data.end_date || data.end_date <= startDate) {
+        const mode = data.goal_mode ?? "target";
+        const unit = data.rate_percent_per_week !== undefined ? "percent" : "kg";
+        const [slowKey, fastKey] = RATE_KEYS[unit];
+        let rate = data[slowKey];
+        let rateFast = data[fastKey] ?? null;
+        const given = {
+          target: [data.target_weight, data.end_date],
+          rate: [rate, data.end_date],
+          open_end: [data.target_weight, rate],
+        }[mode];
+        if (given.some((value) => value === undefined)) {
+          throw serviceError("Pass the values the goal is defined by.");
+        }
+        if (mode !== "open_end" && data.end_date <= startDate) {
           throw serviceError("The end date must be at least one day after the start date.");
         }
-        const days =
-          Math.round((zonedMidnight(data.end_date) - zonedMidnight(startDate)) / DAY) + 1;
-        const rateMode = data.goal_mode === "rate";
-        const value = rateMode ? data.rate_per_week : data.target_weight;
-        if (value === undefined) throw serviceError("Pass the goal value; the goal is defined by it.");
-        const targetWeight = rateMode ? round(startWeight + value * (days / 7), 1) : value;
+        if (rateFast !== null && Math.abs(rateFast) < Math.abs(rate)) [rate, rateFast] = [rateFast, rate];
+        const percent = unit === "percent";
+        let targetWeight = data.target_weight ?? null;
+        let endDate = data.end_date ?? null;
+        if (mode === "target") {
+          const weeks = (Math.round((zonedMidnight(endDate) - zonedMidnight(startDate)) / DAY) + 1) / 7;
+          rate = round((targetWeight - startWeight) / weeks, 4);
+          rateFast = null;
+        } else if (mode === "rate") {
+          const weeks = (Math.round((zonedMidnight(endDate) - zonedMidnight(startDate)) / DAY) + 1) / 7;
+          targetWeight = round(lineWeight({ rate, percent, weeks }, startWeight, weeks), 3);
+        } else {
+          const weeks = weeksToReach(startWeight, targetWeight, rate, percent);
+          if (weeks === null) throw serviceError("This change never reaches the target weight.");
+          endDate = endDateAfter(startDate, weeks);
+        }
         const entry = {
           id: `new${goal.goalList.length}`,
           name,
-          goalMode: rateMode ? "rate" : "target",
+          goalMode: mode,
+          rateUnit: mode === "target" ? "kg" : unit,
           startWeight,
           targetWeight,
-          ratePerWeek: rateMode ? value : round((targetWeight - startWeight) / (days / 7), 2),
+          rate,
+          rateFast,
           startDate,
-          endDate: data.end_date,
+          endDate,
           // Taken over from the active goal, as async_create_goal does.
           tolerance: data.tolerance ?? activeEntry(goal)?.tolerance ?? 0.5,
           overdueDays: data.overdue_days ?? activeEntry(goal)?.overdueDays ?? 3,
@@ -1142,6 +1341,10 @@
         "start_weight",
         "target_weight",
         "rate_per_week",
+        "rate_per_week_fast",
+        "rate_percent_per_week",
+        "rate_percent_per_week_fast",
+        "rate_unit",
         "start_date",
         "end_date",
         "tolerance",
@@ -1161,10 +1364,11 @@
           return;
         }
         goal.goalMode = entry.goalMode;
+        goal.rateUnit = entry.rateUnit ?? "kg";
         const values = {
           start_weight: entry.startWeight,
           target_weight: entry.targetWeight,
-          rate_per_week: entry.ratePerWeek,
+          ...rateFields({ ...entry, rateFast: entry.rateFast ?? entry.rate }),
           start_date: entry.startDate,
           end_date: entry.endDate,
           tolerance: entry.tolerance ?? 0.5,
@@ -1248,6 +1452,9 @@
           // Home Assistant reads it in the instance's zone. The harness runs
           // in that zone already, so `Date.parse` agrees.
           record(goal, weight, "manual", data.timestamp ? Date.parse(data.timestamp) : undefined);
+        } else if (domain === "number" && service === "set_value" && rateKeyOf(goal, id)) {
+          setRate(goal, rateKeyOf(goal, id), Number(data.value));
+          recompute(goal);
         } else if (domain === "number" && service === "set_value") {
           setState(id, round(Number(data.value), 2));
           if (id.endsWith("_manual_weight")) {
@@ -1262,6 +1469,9 @@
         } else if (domain === "weight_goal" && service === "create_goal") {
           createGoal(goal, data);
           recompute(goal);
+        } else if (domain === "select" && service === "select_option" && id.endsWith("_rate_unit")) {
+          setRateUnit(goal, String(data.option));
+          recompute(goal);
         } else if (domain === "select" && service === "select_option") {
           selectGoal(goal, String(data.option));
           recompute(goal);
@@ -1271,6 +1481,58 @@
 
         publish();
         return {};
+      }
+
+      function rateKeyOf(goal, id) {
+        const key = id.slice(id.indexOf(".") + 1).replace(`${goal.slug}_`, "");
+        return Object.values(RATE_KEYS).flat().includes(key) ? key : null;
+      }
+
+      /** Like `async_set_rate`: the two ends behave like slider handles. */
+      function setRate(goal, key, value) {
+        const mode = goal.goalMode ?? "target";
+        if (mode === "target") {
+          throw serviceError("The change is derived in this goal mode.");
+        }
+        const [slowKey, fastKey] = RATE_KEYS[goal.rateUnit];
+        if (key !== slowKey && key !== fastKey) {
+          throw serviceError(`The goal plans its change in ${goal.rateUnit}.`);
+        }
+        let slow = numberState(entityId(goal.slug, slowKey));
+        let other = numberState(entityId(goal.slug, fastKey)) ?? slow;
+        if (slow === null) {
+          slow = other = value;
+        } else if (key === fastKey) {
+          other = value;
+          if (slow * value < 0 || Math.abs(value) < Math.abs(slow)) slow = value;
+        } else {
+          const single = Math.abs(slow - other) < 1e-9;
+          slow = value;
+          if (single || value * other < 0 || Math.abs(value) > Math.abs(other)) other = value;
+        }
+        setState(entityId(goal.slug, slowKey), round(slow, 4));
+        setState(entityId(goal.slug, fastKey), round(other, 4));
+      }
+
+      /** Like `async_set_rate_unit`: converted at the start weight. */
+      function setRateUnit(goal, unit) {
+        if ((goal.goalMode ?? "target") === "target") {
+          if (unit === "percent") throw serviceError("A goal planned by its target changes in kg.");
+          return;
+        }
+        if (unit === goal.rateUnit) return;
+        const startWeight = numberState(entityId(goal.slug, "start_weight"));
+        const [slowKey, fastKey] = RATE_KEYS[goal.rateUnit];
+        const slow = numberState(entityId(goal.slug, slowKey));
+        const fast = numberState(entityId(goal.slug, fastKey)) ?? slow;
+        const convert = (v) =>
+          v === null || !startWeight
+            ? null
+            : round(unit === "percent" ? (v / startWeight) * 100 : (v * startWeight) / 100, 2);
+        goal.rateUnit = unit;
+        const [newSlow, newFast] = RATE_KEYS[unit];
+        setState(entityId(goal.slug, newSlow), convert(slow) ?? "unknown");
+        setState(entityId(goal.slug, newFast), convert(fast) ?? "unknown");
       }
 
       function record(goal, weight, source, when) {
@@ -1322,8 +1584,9 @@
       // =====================================================================
       // The fixture instance.
       //
-      // Twelve goals, chosen so that between them they cover every status the
-      // card knows, both goal modes, both measurement sources, a unit that is
+      // Goals chosen so that between them they cover every status the card
+      // knows, all three goal modes, a range in kilograms and in percent,
+      // both measurement sources, a unit that is
       // not kilograms, all three discovery strategies, the empty states and
       // the broken ones.
       // =====================================================================
@@ -1382,6 +1645,7 @@
           // `?? "target"` would swallow an explicit null, which is exactly
           // the case the legacy fixture is for.
           goalMode: spec.goalMode === undefined ? "target" : spec.goalMode,
+          rateUnit: spec.rateUnit ?? "kg",
           unit: spec.unit ?? "kg",
           absent: new Set(spec.absent ?? []),
           pinned: new Set(Object.keys(spec.pin ?? {})),
@@ -1398,9 +1662,11 @@
               id: "current",
               name: spec.goalName ?? `${spec.startDate ?? "?"} – ${spec.endDate ?? "?"}`,
               goalMode: spec.goalMode ?? "target",
+              rateUnit: spec.rateUnit ?? "kg",
               startWeight: spec.startWeight ?? null,
               targetWeight: spec.targetWeight ?? null,
-              ratePerWeek: spec.ratePerWeek ?? null,
+              rate: spec.ratePerWeek ?? null,
+              rateFast: spec.ratePerWeekFast ?? null,
               startDate: spec.startDate ?? null,
               endDate: spec.endDate ?? null,
               tolerance: spec.tolerance ?? 0.5,
@@ -1409,7 +1675,9 @@
             ...(spec.otherGoals ?? []).map((other, i) => ({
               id: `other${i}`,
               goalMode: "target",
-              ratePerWeek: null,
+              rateUnit: "kg",
+              rate: null,
+              rateFast: null,
               ...other,
             })),
           ],
@@ -1474,7 +1742,11 @@
         };
         if (spec.startWeight !== undefined) set("start_weight", spec.startWeight);
         if (spec.targetWeight !== undefined) set("target_weight", spec.targetWeight);
-        if (spec.ratePerWeek !== undefined) set("rate_per_week", spec.ratePerWeek);
+        if (spec.ratePerWeek !== undefined) {
+          const [slowKey, fastKey] = RATE_KEYS[goal.rateUnit];
+          set(slowKey, spec.ratePerWeek);
+          set(fastKey, spec.ratePerWeekFast ?? spec.ratePerWeek);
+        }
         if (spec.startDate !== undefined) set("start_date", spec.startDate);
         if (spec.endDate !== undefined) set("end_date", spec.endDate);
         set("tolerance", goal.tolerance);
@@ -1579,6 +1851,43 @@
           to: 63.4,
           source: "manual",
         }),
+      });
+
+      // A range in percent: half to one percent of the weight a week, which
+      // is how the change is usually prescribed. The lines curve, and the
+      // readings run between them.
+      const leeSeries = walk({ seed: "lee", days: 56, from: 90.1, to: 85.6, wobble: 0.3 });
+      leeSeries[leeSeries.length - 1].v = 85.6;
+      defineGoal({
+        slug: "lee",
+        name: "Lee",
+        goalMode: "rate",
+        rateUnit: "percent",
+        startWeight: 90.0,
+        ratePerWeek: -0.5,
+        ratePerWeekFast: -1.0,
+        startDate: ago(56),
+        endDate: ahead(28),
+        measurements: leeSeries,
+      });
+
+      // An open end: target and a range of the change given, so the end is
+      // a range of dates. Faster than even the fast line, which a range
+      // reports as a hint rather than as good news.
+      const ariSeries = walk({ seed: "ari", days: 42, every: 2, from: 80.0, to: 76.2, wobble: 0.25 });
+      ariSeries[ariSeries.length - 1].v = 76.2;
+      defineGoal({
+        slug: "ari",
+        name: "Ari",
+        goalMode: "open_end",
+        // The end is derived, so the default name would carry no end date.
+        goalName: "Cut",
+        startWeight: 80.0,
+        targetWeight: 74.0,
+        ratePerWeek: -0.25,
+        ratePerWeekFast: -0.5,
+        startDate: ago(42),
+        measurements: ariSeries,
       });
 
       defineGoal({
@@ -1709,7 +2018,16 @@
         goalMode: null,
         // Too old for the goal list as well, and for the goal's own tolerance
         // and reminder.
-        absent: ["active_goal", "tolerance", "overdue_days"],
+        absent: [
+          "active_goal",
+          "tolerance",
+          "overdue_days",
+          "rate_per_week_fast",
+          "rate_percent_per_week",
+          "rate_percent_per_week_fast",
+          "rate_unit",
+          "trend_percent",
+        ],
         startWeight: 86.0,
         targetWeight: 80.0,
         ratePerWeek: -0.5,
@@ -1967,6 +2285,16 @@
           config: { type: CARD, entity: "sensor.robin_status" },
         },
         {
+          id: "range-percent",
+          note: "lose · rate mode · a range in percent · the funnel curves",
+          config: { type: CARD, entity: "sensor.lee_status" },
+        },
+        {
+          id: "range-open-end",
+          note: "lose · open end · a range in kg · ahead of the fast line",
+          config: { type: CARD, entity: "sensor.ari_status" },
+        },
+        {
           id: "maintain",
           note: "maintain · weight progress is undefined here",
           config: { type: CARD, entity: "sensor.sam_status" },
@@ -2030,6 +2358,35 @@
             goals.querySelector("details").open = true;
             goals.querySelector("wg-new-goal").shadowRoot.querySelector("button.open").click();
             await new Promise((resolve) => setTimeout(resolve, 50));
+          },
+        },
+        {
+          id: "new-goal-form-open-end",
+          note: "New goal, open end in percent · target and change, no end date",
+          config: {
+            type: CARD,
+            entity: "sensor.jo_status",
+            show_hero: false,
+            show_badges: false,
+            show_chart: false,
+            show_progress: false,
+            show_record: false,
+            show_goal_editor: false,
+          },
+          drive: async (card) => {
+            const goals = card.shadowRoot.querySelector("wg-goals").shadowRoot;
+            goals.querySelector("details").open = true;
+            const form = goals.querySelector("wg-new-goal");
+            form.shadowRoot.querySelector("button.open").click();
+            await form.updateComplete;
+            const pick = async (index, value) => {
+              const select = form.shadowRoot.querySelectorAll("select")[index];
+              select.value = value;
+              select.dispatchEvent(new Event("change"));
+              await form.updateComplete;
+            };
+            await pick(0, "open_end");
+            await pick(1, "percent");
           },
         },
         {
@@ -2269,6 +2626,43 @@
             show_chart: false,
             show_progress: false,
             show_record: false,
+          },
+          drive: async (card) => {
+            card.shadowRoot.querySelector("wg-goal-editor").shadowRoot.querySelector(
+              "details",
+            ).open = true;
+          },
+        },
+        {
+          id: "goal-editor-open-range",
+          note: "the goal editor of an open end · a range, the end date derived",
+          config: {
+            type: CARD,
+            entity: "sensor.ari_status",
+            show_hero: false,
+            show_badges: false,
+            show_chart: false,
+            show_progress: false,
+            show_record: false,
+          },
+          drive: async (card) => {
+            for (const part of ["wg-goal-editor", "wg-goals"]) {
+              card.shadowRoot.querySelector(part).shadowRoot.querySelector("details").open = true;
+            }
+          },
+        },
+        {
+          id: "goal-editor-open-percent",
+          note: "the goal editor of a rate goal in percent · the target derived",
+          config: {
+            type: CARD,
+            entity: "sensor.lee_status",
+            show_hero: false,
+            show_chart: false,
+            show_progress: false,
+            show_record: false,
+            show_goals: false,
+            badges: ["rate_per_week", "trend_percent", "target_weight", "end_date"],
           },
           drive: async (card) => {
             card.shadowRoot.querySelector("wg-goal-editor").shadowRoot.querySelector(

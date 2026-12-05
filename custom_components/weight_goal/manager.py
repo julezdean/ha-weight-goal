@@ -47,6 +47,10 @@ from .const import (
     CONF_MIN_WEIGHT,
     CONF_OVERDUE_DAYS,
     CONF_RATE_PER_WEEK,
+    CONF_RATE_PER_WEEK_FAST,
+    CONF_RATE_PERCENT_PER_WEEK,
+    CONF_RATE_PERCENT_PER_WEEK_FAST,
+    CONF_RATE_UNIT,
     CONF_RECALCULATION_INTERVAL,
     CONF_SCRIPT_GOAL_ENDED,
     CONF_SCRIPT_GOAL_REACHED,
@@ -57,6 +61,8 @@ from .const import (
     CONF_START_DATE,
     CONF_START_WEIGHT,
     CONF_TARGET_WEIGHT,
+    CONF_TARGET_WEIGHT_FAST,
+    CONF_END_DATE_FAST,
     CONF_TOLERANCE,
     CONF_TREND_WINDOW_DAYS,
     DEFAULT_GOAL_MODE,
@@ -78,8 +84,11 @@ from .const import (
     MANUAL_BACKDATE_TIME,
     MAX_MEASUREMENTS,
     MAX_PROJECTION_DAYS,
+    MODE_OPEN_END,
     MODE_RATE,
+    MODE_TARGET,
     PROJECTION_WINDOW_DAYS,
+    RATE_UNIT_KG,
     RETENTION_DAYS,
     SOURCE_IMPORT,
     SOURCE_MANUAL,
@@ -97,16 +106,24 @@ from .const import (
     SUBENTRY_GOAL,
 )
 from .helpers import (
+    RATE_KEYS,
+    GoalPlan,
+    convert_rate,
+    derived_keys,
     direction_of,
     direction_sign,
+    goal_direction,
+    goal_error,
+    goal_mode,
     goal_name_error,
+    goal_plan,
+    goal_rate_unit,
+    goal_rates,
     goal_tolerance,
-    goal_weeks,
     linear_rate,
     next_local_midnight,
     normalise_goal,
     parse_date,
-    planned_weight,
     wall_clock,
 )
 
@@ -177,6 +194,27 @@ _ECHOING_SOURCES = frozenset({SOURCE_SENSOR, SOURCE_IMPORT})
 #: Manual entries are left out on purpose: typing a weight by hand does not
 #: say the scale was silent that day.
 _DAY_COVERING_SOURCES = frozenset({SOURCE_SENSOR, SOURCE_IMPORT, SOURCE_SERVICE})
+
+
+def _unit_of(values: dict[str, Any]) -> str | None:
+    """The unit a set of values gives its weekly change in, if any.
+
+    A change in percent switches to percent, one in kilograms to kilograms.
+    Both at once cannot be meant and are refused.
+    """
+    units = {
+        unit
+        for unit, keys in RATE_KEYS.items()
+        if any(values.get(key) is not None for key in keys)
+    }
+    if len(units) > 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="rate_units_mixed"
+        )
+    if units:
+        return units.pop()
+    unit = values.get(CONF_RATE_UNIT)
+    return unit if unit in RATE_KEYS else None
 
 
 def _same(a: float, b: float) -> bool:
@@ -278,8 +316,14 @@ class WeightGoalManager:
 
     @property
     def goal_mode(self) -> str:
-        """Which of target weight and rate is the input of the active goal."""
+        """What the active goal is planned by; see ``GOAL_MODES``."""
         return self._goal_value(CONF_GOAL_MODE) or DEFAULT_GOAL_MODE
+
+    @property
+    def rate_unit(self) -> str:
+        """Unit of the weekly change of the active goal; kg without one."""
+        goal = self.active_goal
+        return RATE_UNIT_KG if goal is None else goal_rate_unit(goal.data)
 
     @property
     def min_weight(self) -> float:
@@ -384,9 +428,34 @@ class WeightGoalManager:
         return self._goal_number(CONF_TARGET_WEIGHT)
 
     @property
+    def target_weight_fast(self) -> float | None:
+        """Where the fast end of a range of the change arrives, in rate mode."""
+        return self._goal_number(CONF_TARGET_WEIGHT_FAST)
+
+    @property
     def rate_per_week(self) -> float | None:
-        """Configured or derived weekly rate of the active goal."""
+        """Configured or derived weekly rate of the active goal, in kg."""
         return self._goal_number(CONF_RATE_PER_WEEK)
+
+    def rates(self, unit: str) -> tuple[float | None, float | None]:
+        """Slow and fast end of the weekly change, when it is in ``unit``.
+
+        Without a range both are the same value. ``None`` for a goal whose
+        change is in the other unit, or that has none.
+        """
+        goal = self.active_goal
+        if goal is None or goal_rate_unit(goal.data) != unit:
+            return None, None
+        if self.goal_mode == MODE_TARGET:
+            rate = self.rate_per_week
+            return rate, rate
+        return goal_rates(goal.data)
+
+    @property
+    def has_range(self) -> bool:
+        """Whether the active goal's change is a range."""
+        plan = self.plan
+        return plan is not None and plan.has_range
 
     @property
     def start_date(self) -> date | None:
@@ -395,8 +464,13 @@ class WeightGoalManager:
 
     @property
     def end_date(self) -> date | None:
-        """End date of the active goal."""
+        """End date of the active goal; the latest one of a range."""
         return parse_date(self._goal_value(CONF_END_DATE))
+
+    @property
+    def end_date_fast(self) -> date | None:
+        """Where the fast end of a range of the change arrives, in open end mode."""
+        return parse_date(self._goal_value(CONF_END_DATE_FAST))
 
     @property
     def started(self) -> bool:
@@ -460,7 +534,9 @@ class WeightGoalManager:
         # except for a goal that holds a weight.
         weight = float(result["weight"])
         tolerance = goal_tolerance(data)
-        sign = direction_sign(direction_of(float(start_weight), float(target)))
+        sign = direction_sign(
+            goal_direction(data) or direction_of(float(start_weight), float(target))
+        )
         if sign == 0:
             reached = abs(weight - float(target)) <= tolerance
         else:
@@ -476,12 +552,20 @@ class WeightGoalManager:
                 "name": goal.title,
                 "active": active is not None
                 and goal.subentry_id == active.subentry_id,
-                CONF_GOAL_MODE: goal.data.get(CONF_GOAL_MODE, DEFAULT_GOAL_MODE),
+                CONF_GOAL_MODE: goal_mode(goal.data),
                 CONF_START_WEIGHT: goal.data.get(CONF_START_WEIGHT),
                 CONF_TARGET_WEIGHT: goal.data.get(CONF_TARGET_WEIGHT),
+                CONF_TARGET_WEIGHT_FAST: goal.data.get(CONF_TARGET_WEIGHT_FAST),
+                CONF_RATE_UNIT: goal_rate_unit(goal.data),
                 CONF_RATE_PER_WEEK: goal.data.get(CONF_RATE_PER_WEEK),
+                CONF_RATE_PER_WEEK_FAST: goal.data.get(CONF_RATE_PER_WEEK_FAST),
+                CONF_RATE_PERCENT_PER_WEEK: goal.data.get(CONF_RATE_PERCENT_PER_WEEK),
+                CONF_RATE_PERCENT_PER_WEEK_FAST: goal.data.get(
+                    CONF_RATE_PERCENT_PER_WEEK_FAST
+                ),
                 CONF_START_DATE: goal.data.get(CONF_START_DATE),
                 CONF_END_DATE: goal.data.get(CONF_END_DATE),
+                CONF_END_DATE_FAST: goal.data.get(CONF_END_DATE_FAST),
                 CONF_TOLERANCE: goal_tolerance(goal.data),
                 CONF_OVERDUE_DAYS: goal.data.get(CONF_OVERDUE_DAYS, DEFAULT_OVERDUE_DAYS),
                 "result": self.goal_result(goal),
@@ -544,49 +628,78 @@ class WeightGoalManager:
         return None if last is None else last.weight
 
     @property
+    def plan(self) -> GoalPlan | None:
+        """The plan of the active goal, or ``None`` when it is incomplete."""
+        goal = self.active_goal
+        return None if goal is None else goal_plan(goal.data)
+
+    @property
     def has_goal(self) -> bool:
         """Whether a usable goal is configured."""
-        return (
-            self.start_weight is not None
-            and self.target_weight is not None
-            and goal_weeks(self.start_date, self.end_date) is not None
-        )
+        return self.plan is not None and self.target_weight is not None
 
     @property
     def direction(self) -> str | None:
         """Goal direction, or ``None`` without a goal."""
-        if not self.has_goal:
+        goal = self.active_goal
+        if not self.has_goal or goal is None:
             return None
-        return direction_of(self.start_weight, self.target_weight)
+        return goal_direction(goal.data)
+
+    def planned_weights_at(self, moment: datetime) -> tuple[float, float] | None:
+        """Planned weight of the slow and the fast line at a point in time.
+
+        Without a range both are the same.
+        """
+        plan = self.plan
+        if plan is None:
+            return None
+        return plan.weights(moment, self.zone)
 
     def planned_weight_at(self, moment: datetime) -> float | None:
-        """Planned weight at a point in time."""
-        if not self.has_goal:
-            return None
-        return planned_weight(
-            self.start_weight,
-            self.target_weight,
-            self.start_date,
-            self.end_date,
-            moment,
-            self.zone,
-        )
+        """Planned weight at a point in time; the slow line of a range."""
+        weights = self.planned_weights_at(moment)
+        return None if weights is None else weights[0]
 
     @property
     def target_weight_today(self) -> float | None:
-        """Planned weight right now; unknown before the goal begins."""
+        """Planned weight right now; unknown before the goal begins.
+
+        The slow line of a range, the way the target weight is its slow end;
+        :attr:`target_weight_today_fast` is the other one.
+        """
         if not self.started:
             return None
         return self.planned_weight_at(dt_util.utcnow())
 
     @property
-    def deviation(self) -> float | None:
-        """Current weight minus planned weight."""
-        planned = self.target_weight_today
-        current = self.current_weight
-        if planned is None or current is None:
+    def target_weight_today_fast(self) -> float | None:
+        """The fast line right now, with a range; ``None`` without one."""
+        if not self.started or not self.has_range:
             return None
-        return current - planned
+        weights = self.planned_weights_at(dt_util.utcnow())
+        return None if weights is None else weights[1]
+
+    @property
+    def deviation(self) -> float | None:
+        """How far the current weight is off the plan.
+
+        Measured to the nearest line, so with a range anything between the two
+        lines is on plan and reads 0. Without a range that is simply the
+        current weight minus the planned weight.
+        """
+        if not self.started:
+            return None
+        weights = self.planned_weights_at(dt_util.utcnow())
+        current = self.current_weight
+        if weights is None or current is None:
+            return None
+        low, high = min(weights), max(weights)
+        if current > high:
+            return current - high
+        if current < low:
+            return current - low
+        return 0.0
 
     @property
     def trend(self) -> float | None:
@@ -594,6 +707,30 @@ class WeightGoalManager:
         if self.trend_window_days <= 0:
             return None
         return self._change_over(self.trend_window_days)
+
+    @property
+    def trend_percent(self) -> float | None:
+        """Change per week across the trend window, in percent of the weight.
+
+        Relative to the weight measured at the start of the window and scaled
+        to a week from the time the readings actually span, so it compares
+        directly with a change per week in percent. Unknown below a day of
+        readings, where scaling to a week would multiply noise.
+        """
+        if self.trend_window_days <= 0:
+            return None
+        window = self._window(self.trend_window_days)
+        if len(window) < 2:
+            return None
+        first, last = window[0], window[-1]
+        if (last.timestamp - first.timestamp) < timedelta(days=1) or first.weight <= 0:
+            return None
+        per_day = linear_rate(
+            (first.timestamp, first.weight), (last.timestamp, last.weight)
+        )
+        if per_day is None:
+            return None
+        return per_day * 7 / first.weight * 100
 
     @property
     def remaining(self) -> float | None:
@@ -707,21 +844,34 @@ class WeightGoalManager:
             )
 
         sign = direction_sign(self.direction)
-        if sign != 0 and (self.target_weight - current) * sign <= 0:
+        # A goal planned by its change is about the change, not a weight: it
+        # is judged on its last day, by goal_result. Arriving early is being
+        # faster than planned.
+        if (
+            sign != 0
+            and self.goal_mode != MODE_RATE
+            and (self.target_weight - current) * sign <= 0
+        ):
             return STATUS_REACHED
 
-        deviation = self.deviation
-        if deviation is None:
+        weights = self.planned_weights_at(dt_util.utcnow())
+        if weights is None:
             return STATUS_ON_TRACK
-
+        slow, fast = weights
         band = self.tolerance
         if sign == 0:
-            return STATUS_ON_TRACK if abs(deviation) <= band else STATUS_BEHIND
+            low, high = min(weights), max(weights)
+            return (
+                STATUS_ON_TRACK
+                if low - band <= current <= high + band
+                else STATUS_BEHIND
+            )
 
-        ahead_metric = deviation * sign
-        if ahead_metric > band:
+        # Everything from the slow line to the fast one is on plan, widened by
+        # the tolerance on both sides. Without a range the two are one line.
+        if (current - fast) * sign > band:
             return STATUS_AHEAD
-        if ahead_metric < -band:
+        if (current - slow) * sign < -band:
             return STATUS_BEHIND
         return STATUS_ON_TRACK
 
@@ -1016,11 +1166,24 @@ class WeightGoalManager:
     # ------------------------------------------------------------------
 
     async def async_set_goal(self, **changes: Any) -> None:
-        """Change values of the active goal atomically and normalise them."""
+        """Change values of the active goal atomically and normalise them.
+
+        A value the goal mode derives is refused rather than overwritten by the
+        derivation a moment later. Passing the change in the other unit
+        switches the goal to it. A change that cannot work, such as a range
+        across zero, is refused with the reason.
+        """
         goal = self.active_goal
         if goal is None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="no_active_goal"
+            )
+        mode = goal_mode(goal.data)
+        if any(key in changes for key in derived_keys(mode)):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="derived_value",
+                translation_placeholders={"mode": mode},
             )
         data = dict(goal.data)
         for key, value in changes.items():
@@ -1028,9 +1191,95 @@ class WeightGoalManager:
                 data[key] = value.isoformat()
             else:
                 data[key] = value
-        self.hass.config_entries.async_update_subentry(
-            self.entry, goal, data=normalise_goal(data)
-        )
+        unit = _unit_of(changes)
+        if unit is not None:
+            data[CONF_RATE_UNIT] = unit
+        self._store_goal(goal, normalise_goal(data))
+
+    def _store_goal(self, goal: ConfigSubentry, data: dict[str, Any]) -> None:
+        """Write a normalised goal, unless its change cannot work."""
+        if error := goal_error(data):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key=error[1],
+                translation_placeholders={"field": error[0]},
+            )
+        self.hass.config_entries.async_update_subentry(self.entry, goal, data=data)
+
+    async def async_set_rate(self, value: float, *, unit: str, fast: bool) -> None:
+        """Set one end of the weekly change of the active goal.
+
+        Setting the slow end of a single value moves both, so it stays a
+        single value; setting the fast end opens a range. An end pushed past
+        the other one, or across zero, takes the other one along, the way the
+        two handles of a range slider do: the range never ends up the wrong
+        way round.
+        """
+        goal = self.active_goal
+        if goal is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="no_active_goal"
+            )
+        mode = goal_mode(goal.data)
+        if mode == MODE_TARGET:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="derived_value",
+                translation_placeholders={"mode": mode},
+            )
+        if goal_rate_unit(goal.data) != unit:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="other_rate_unit",
+                translation_placeholders={"unit": goal_rate_unit(goal.data)},
+            )
+        slow, other = goal_rates(goal.data)
+        if slow is None or other is None:
+            slow = other = value
+        elif fast:
+            other = value
+            if slow * value < 0 or abs(value) < abs(slow):
+                slow = value
+        else:
+            single = abs(slow - other) < 1e-9
+            slow = value
+            if single or value * other < 0 or abs(value) > abs(other):
+                other = value
+        slow_key, fast_key = RATE_KEYS[unit]
+        data = {**goal.data, slow_key: slow, fast_key: other}
+        self._store_goal(goal, normalise_goal(data))
+
+    async def async_set_rate_unit(self, unit: str) -> None:
+        """Switch the weekly change of the active goal to another unit.
+
+        The values are converted at the start weight, so the new fields start
+        from the same change in the first week rather than from nothing.
+        """
+        goal = self.active_goal
+        if goal is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="no_active_goal"
+            )
+        if goal_mode(goal.data) == MODE_TARGET:
+            if unit == RATE_UNIT_KG:
+                return
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="rate_unit_target"
+            )
+        current = goal_rate_unit(goal.data)
+        if unit == current:
+            return
+        data = dict(goal.data)
+        start_weight = data.get(CONF_START_WEIGHT)
+        slow, fast = goal_rates(data)
+        for key in RATE_KEYS[current]:
+            data.pop(key, None)
+        data[CONF_RATE_UNIT] = unit
+        if slow is not None and fast is not None and start_weight:
+            slow_key, fast_key = RATE_KEYS[unit]
+            data[slow_key] = convert_rate(slow, current, unit, float(start_weight))
+            data[fast_key] = convert_rate(fast, current, unit, float(start_weight))
+        self._store_goal(goal, normalise_goal(data))
 
     async def async_reset_goal(self) -> None:
         """Leave the goal list without an active goal.
@@ -1099,8 +1348,9 @@ class WeightGoalManager:
 
         What the dialog suggests is filled in here as well: today as the
         start, the latest weight as the start weight, and the tolerance and
-        overdue days of the active goal. Of target weight and rate only the
-        one the goal mode names is taken; the other is derived.
+        overdue days of the active goal. Only what the goal mode names is
+        taken; the rest is derived. The change is in percent when it is
+        passed in percent.
         """
         name = name.strip()
         if error := goal_name_error(name, (other.title for other in self.goals)):
@@ -1113,6 +1363,9 @@ class WeightGoalManager:
             if value is not None
         }
         mode = data.setdefault(CONF_GOAL_MODE, DEFAULT_GOAL_MODE)
+        unit = _unit_of(data)
+        if unit is not None and mode != MODE_TARGET:
+            data[CONF_RATE_UNIT] = unit
         active = self.active_goal
         template = {} if active is None else active.data
         data.setdefault(
@@ -1129,27 +1382,36 @@ class WeightGoalManager:
                 )
             data[CONF_START_WEIGHT] = self.current_weight
 
-        given, derived = (
-            (CONF_RATE_PER_WEEK, CONF_TARGET_WEIGHT)
-            if mode == MODE_RATE
-            else (CONF_TARGET_WEIGHT, CONF_RATE_PER_WEEK)
-        )
-        if given not in data:
+        rate_key = RATE_KEYS[goal_rate_unit(data)][0]
+        given = {
+            MODE_TARGET: (CONF_TARGET_WEIGHT, CONF_END_DATE),
+            MODE_RATE: (rate_key, CONF_END_DATE),
+            MODE_OPEN_END: (CONF_TARGET_WEIGHT, rate_key),
+        }[mode]
+        for key in given:
+            if key not in data:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="missing_goal_value",
+                    translation_placeholders={"field": key},
+                )
+        for key in derived_keys(mode):
+            if key != CONF_RATE_UNIT:
+                data.pop(key, None)
+        data = normalise_goal(data)
+        if error := goal_error(data):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
-                translation_key="missing_goal_value",
-                translation_placeholders={"field": given},
+                translation_key=error[1],
+                translation_placeholders={"field": error[0]},
             )
-        data.pop(derived, None)
-        if goal_weeks(
-            parse_date(data.get(CONF_START_DATE)), parse_date(data.get(CONF_END_DATE))
-        ) is None:
+        if goal_plan(data) is None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="invalid_dates"
             )
 
         subentry = ConfigSubentry(
-            data=MappingProxyType(normalise_goal(data)),
+            data=MappingProxyType(data),
             subentry_type=SUBENTRY_GOAL,
             title=name,
             unique_id=None,
@@ -1389,12 +1651,29 @@ class WeightGoalManager:
 
     async def _async_fire_goal_ended(self) -> None:
         self._set_goal_flag("ended", True)
+        reached = self._state.status == STATUS_REACHED
+        goal = self.active_goal
+        if goal is not None and self.goal_mode == MODE_RATE:
+            # Planned by its change, a goal is only judged now, on how it came
+            # out: the same verdict the goal list shows.
+            result = self.goal_result(goal)
+            reached = bool(result and result["reached"])
+            if reached and not self._goal_flag("reached"):
+                self._set_goal_flag("reached", True)
+                await self._async_dispatch(
+                    EVENT_GOAL_REACHED,
+                    {
+                        "weight": self.current_weight,
+                        "target_weight": self.target_weight,
+                    },
+                    CONF_SCRIPT_GOAL_REACHED,
+                )
         await self._async_dispatch(
             EVENT_GOAL_ENDED,
             {
                 "weight": self.current_weight,
                 "target_weight": self.target_weight,
-                "reached": self._state.status == STATUS_REACHED,
+                "reached": reached,
             },
             CONF_SCRIPT_GOAL_ENDED,
         )

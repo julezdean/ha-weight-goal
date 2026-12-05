@@ -80,7 +80,7 @@
           },
           "data_description": {
             "name": "Erscheint in der Zielliste und in der Auswahl des aktiven Ziels.",
-            "goal_mode": "Der gewählte Wert ist der, den du einstellst; der andere wird daraus berechnet.",
+            "goal_mode": "Zwei von Zielgewicht, Änderung pro Woche und Enddatum stellst du ein; der dritte Wert wird daraus berechnet.",
             "activate": "Es ist immer nur ein Ziel aktiv; Sensoren, Status und Events folgen ihm. Ausschalten, um ein vergangenes Ziel nachzutragen."
           }
         },
@@ -91,7 +91,7 @@
             "goal_mode": "Ziel festlegen über"
           },
           "data_description": {
-            "goal_mode": "Der gewählte Wert ist der, den du einstellst; der andere wird daraus berechnet."
+            "goal_mode": "Zwei von Zielgewicht, Änderung pro Woche und Enddatum stellst du ein; der dritte Wert wird daraus berechnet."
           }
         },
         "values": {
@@ -101,13 +101,17 @@
             "start_date": "Startdatum",
             "end_date": "Enddatum",
             "target_weight": "Zielgewicht",
+            "rate_unit": "Einheit der Änderung",
             "rate_per_week": "Änderung pro Woche",
+            "rate_per_week_fast": "Spanne bis",
             "tolerance": "Toleranz für „im Plan“",
             "overdue_days": "Erinnern nach"
           },
           "data_description": {
             "end_date": "Der letzte Tag zählt voll zum Ziel.",
-            "rate_per_week": "Negativ zum Abnehmen, positiv zum Zunehmen.",
+            "rate_unit": "In Prozent gilt die Änderung für das Gewicht, das der Plan erreicht hat, Woche für Woche; der Plan wird dadurch zur Kurve.",
+            "rate_per_week": "Negativ zum Abnehmen, positiv zum Zunehmen. 0 hält das Gewicht.",
+            "rate_per_week_fast": "Leer lassen für einen einzelnen Wert. Mit einem zweiten Wert gilt alles dazwischen als im Plan; die Reihenfolge ist egal.",
             "tolerance": "Wie weit das Gewicht vom Plan abweichen darf, bevor sich der Status ändert. Ein Ziel, das höchstens so weit vom Zielgewicht entfernt endet, gilt als erreicht.",
             "overdue_days": "Tage ohne Messung, bis die Erinnerung ausgelöst wird. 0 schaltet die Erinnerung ab."
           }
@@ -117,7 +121,10 @@
         "invalid_name": "Bitte einen Namen eingeben.",
         "name_taken": "Ein anderes Ziel heißt bereits so.",
         "reserved_name": "Dieser Name steht für „kein Ziel“ und ist vergeben.",
-        "invalid_dates": "Das Enddatum muss mindestens einen Tag nach dem Startdatum liegen."
+        "invalid_dates": "Das Enddatum muss mindestens einen Tag nach dem Startdatum liegen.",
+        "rate_crosses_zero": "Beide Enden der Spanne müssen in dieselbe Richtung zeigen; 0 ist an einem Ende erlaubt.",
+        "open_end_rate": "Die Änderung muss zum Zielgewicht führen: nicht 0 und in seine Richtung.",
+        "open_end_too_long": "Mit dieser Änderung würde das Ziel mehr als zehn Jahre dauern."
       },
       "abort": {
         "reconfigure_successful": "Das Ziel wurde geändert."
@@ -127,8 +134,15 @@
   "selector": {
     "goal_mode": {
       "options": {
-        "target": "Zielgewicht",
-        "rate": "Änderung pro Woche"
+        "target": "Zielgewicht und Enddatum",
+        "rate": "Änderung pro Woche und Enddatum",
+        "open_end": "Zielgewicht und Änderung pro Woche"
+      }
+    },
+    "rate_unit": {
+      "options": {
+        "kg": "kg pro Woche",
+        "percent": "% des Gewichts pro Woche"
       }
     }
   },
@@ -142,6 +156,15 @@
       },
       "rate_per_week": {
         "name": "Änderung pro Woche"
+      },
+      "rate_per_week_fast": {
+        "name": "Änderung pro Woche, Spanne bis"
+      },
+      "rate_percent_per_week": {
+        "name": "Änderung pro Woche in Prozent"
+      },
+      "rate_percent_per_week_fast": {
+        "name": "Änderung pro Woche in Prozent, Spanne bis"
       },
       "tolerance": {
         "name": "Toleranz"
@@ -182,6 +205,9 @@
       "trend": {
         "name": "Trend"
       },
+      "trend_percent": {
+        "name": "Trend pro Woche in Prozent"
+      },
       "remaining": {
         "name": "Verbleibend"
       },
@@ -215,6 +241,13 @@
         "name": "Aktives Ziel",
         "state": {
           "none": "Kein Ziel"
+        }
+      },
+      "rate_unit": {
+        "name": "Einheit der Änderung",
+        "state": {
+          "kg": "kg pro Woche",
+          "percent": "% des Gewichts pro Woche"
         }
       }
     }
@@ -252,11 +285,23 @@
         },
         "target_weight": {
           "name": "Zielgewicht",
-          "description": "Wird nur angenommen, wenn das Ziel über das Zielgewicht festgelegt ist."
+          "description": "Nicht möglich, wenn das Ziel über Änderung pro Woche und Enddatum festgelegt ist; dann wird es berechnet."
         },
         "rate_per_week": {
           "name": "Änderung pro Woche",
-          "description": "Wird nur angenommen, wenn das Ziel über die Änderung pro Woche festgelegt ist."
+          "description": "Änderung pro Woche in kg. Nicht möglich, wenn das Ziel über Zielgewicht und Enddatum festgelegt ist. Stellt das Ziel auf kg um."
+        },
+        "rate_per_week_fast": {
+          "name": "Änderung pro Woche, Spanne bis",
+          "description": "Das andere Ende einer Spanne, in kg. Weglassen für einen einzelnen Wert."
+        },
+        "rate_percent_per_week": {
+          "name": "Änderung pro Woche in Prozent",
+          "description": "Änderung pro Woche in Prozent des Gewichts. Stellt das Ziel auf Prozent um."
+        },
+        "rate_percent_per_week_fast": {
+          "name": "Änderung pro Woche in Prozent, Spanne bis",
+          "description": "Das andere Ende einer Spanne, in Prozent."
         },
         "start_date": {
           "name": "Startdatum",
@@ -264,7 +309,7 @@
         },
         "end_date": {
           "name": "Zieldatum",
-          "description": "Letzter Tag des Ziels."
+          "description": "Letzter Tag des Ziels. Nicht möglich, wenn das Ziel über Zielgewicht und Änderung pro Woche festgelegt ist; dann wird es berechnet."
         },
         "tolerance": {
           "name": "Toleranz für „im Plan“",
@@ -290,7 +335,7 @@
         },
         "goal_mode": {
           "name": "Ziel festlegen über",
-          "description": "Welchen Wert du angibst, Zielgewicht oder Änderung pro Woche; der andere wird berechnet."
+          "description": "Welche zwei von Zielgewicht, Änderung pro Woche und Enddatum du angibst; der dritte Wert wird berechnet."
         },
         "start_weight": {
           "name": "Startgewicht",
@@ -298,11 +343,23 @@
         },
         "target_weight": {
           "name": "Zielgewicht",
-          "description": "Nötig, wenn das Ziel über das Zielgewicht festgelegt wird."
+          "description": "Nötig, außer das Ziel wird über Änderung pro Woche und Enddatum festgelegt."
         },
         "rate_per_week": {
           "name": "Änderung pro Woche",
-          "description": "Nötig, wenn das Ziel über die Änderung pro Woche festgelegt wird. Negativ zum Abnehmen."
+          "description": "Änderung pro Woche in kg; nötig, in kg oder in Prozent, wenn das Ziel über die Änderung festgelegt wird. Negativ zum Abnehmen."
+        },
+        "rate_per_week_fast": {
+          "name": "Änderung pro Woche, Spanne bis",
+          "description": "Das andere Ende einer Spanne, in kg. Weglassen für einen einzelnen Wert."
+        },
+        "rate_percent_per_week": {
+          "name": "Änderung pro Woche in Prozent",
+          "description": "Die Änderung in Prozent des Gewichts statt in kg."
+        },
+        "rate_percent_per_week_fast": {
+          "name": "Änderung pro Woche in Prozent, Spanne bis",
+          "description": "Das andere Ende einer Spanne, in Prozent."
         },
         "start_date": {
           "name": "Startdatum",
@@ -310,7 +367,7 @@
         },
         "end_date": {
           "name": "Enddatum",
-          "description": "Letzter Tag des Ziels; er zählt voll."
+          "description": "Letzter Tag des Ziels; er zählt voll. Nicht nötig, wenn das Ziel über Zielgewicht und Änderung pro Woche festgelegt wird."
         },
         "tolerance": {
           "name": "Toleranz für „im Plan“",
@@ -459,6 +516,24 @@
     },
     "missing_goal_value": {
       "message": "Gib {field} an; darüber ist das Ziel festgelegt."
+    },
+    "rate_crosses_zero": {
+      "message": "Beide Enden der Spanne der Änderung müssen in dieselbe Richtung zeigen; 0 ist an einem Ende erlaubt."
+    },
+    "open_end_rate": {
+      "message": "Die Änderung muss zum Zielgewicht führen: nicht 0 und in seine Richtung."
+    },
+    "open_end_too_long": {
+      "message": "Mit dieser Änderung würde das Ziel mehr als zehn Jahre dauern."
+    },
+    "rate_units_mixed": {
+      "message": "Gib die Änderung entweder in kg oder in Prozent an, nicht beides."
+    },
+    "other_rate_unit": {
+      "message": "Das Ziel plant seine Änderung in {unit}. Stelle zuerst die Einheit um."
+    },
+    "rate_unit_target": {
+      "message": "Ein Ziel über Zielgewicht und Enddatum berechnet seine Änderung in kg. Lege es über die Änderung fest, um in Prozent zu planen."
     }
   }
 }

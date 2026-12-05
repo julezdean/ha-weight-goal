@@ -80,7 +80,7 @@
           },
           "data_description": {
             "name": "Shown in the goal list and in the active goal selection.",
-            "goal_mode": "The value you pick is the one you set; the other one is calculated from it.",
+            "goal_mode": "Two of target weight, change per week and end date are what you set; the third is calculated from them.",
             "activate": "Only one goal is active at a time; the sensors, the status and the events follow it. Switch it off to record a past goal."
           }
         },
@@ -91,7 +91,7 @@
             "goal_mode": "Define the goal by"
           },
           "data_description": {
-            "goal_mode": "The value you pick is the one you set; the other one is calculated from it."
+            "goal_mode": "Two of target weight, change per week and end date are what you set; the third is calculated from them."
           }
         },
         "values": {
@@ -101,13 +101,17 @@
             "start_date": "Start date",
             "end_date": "End date",
             "target_weight": "Target weight",
+            "rate_unit": "Unit of the change",
             "rate_per_week": "Change per week",
+            "rate_per_week_fast": "Range up to",
             "tolerance": "On track tolerance",
             "overdue_days": "Remind after"
           },
           "data_description": {
             "end_date": "The last day counts towards the goal in full.",
-            "rate_per_week": "Negative to lose weight, positive to gain.",
+            "rate_unit": "In percent the change applies to the weight the plan has reached, week by week, so the plan bends.",
+            "rate_per_week": "Negative to lose weight, positive to gain. 0 holds the weight.",
+            "rate_per_week_fast": "Leave empty for a single value. With a second value, everything between the two counts as on plan; the order does not matter.",
             "tolerance": "How far the weight may deviate from the plan before the status changes. A goal that ends at most this far from its target counts as reached.",
             "overdue_days": "Days without a measurement before the reminder fires. 0 switches the reminder off."
           }
@@ -117,7 +121,10 @@
         "invalid_name": "Enter a name.",
         "name_taken": "Another goal already has this name.",
         "reserved_name": "This name is reserved for \"no goal\".",
-        "invalid_dates": "The end date must be at least one day after the start date."
+        "invalid_dates": "The end date must be at least one day after the start date.",
+        "rate_crosses_zero": "Both ends of the range must point the same way; 0 is allowed at one end.",
+        "open_end_rate": "The change has to lead to the target weight: not 0, and in its direction.",
+        "open_end_too_long": "At this change the target would take more than ten years."
       },
       "abort": {
         "reconfigure_successful": "The goal was changed."
@@ -127,8 +134,15 @@
   "selector": {
     "goal_mode": {
       "options": {
-        "target": "Target weight",
-        "rate": "Change per week"
+        "target": "Target weight and end date",
+        "rate": "Change per week and end date",
+        "open_end": "Target weight and change per week"
+      }
+    },
+    "rate_unit": {
+      "options": {
+        "kg": "kg per week",
+        "percent": "% of the weight per week"
       }
     }
   },
@@ -142,6 +156,15 @@
       },
       "rate_per_week": {
         "name": "Change per week"
+      },
+      "rate_per_week_fast": {
+        "name": "Change per week, range up to"
+      },
+      "rate_percent_per_week": {
+        "name": "Change per week in percent"
+      },
+      "rate_percent_per_week_fast": {
+        "name": "Change per week in percent, range up to"
       },
       "tolerance": {
         "name": "Tolerance"
@@ -182,6 +205,9 @@
       "trend": {
         "name": "Trend"
       },
+      "trend_percent": {
+        "name": "Trend per week in percent"
+      },
       "remaining": {
         "name": "Remaining"
       },
@@ -215,6 +241,13 @@
         "name": "Active goal",
         "state": {
           "none": "No goal"
+        }
+      },
+      "rate_unit": {
+        "name": "Unit of the change",
+        "state": {
+          "kg": "kg per week",
+          "percent": "% of the weight per week"
         }
       }
     }
@@ -252,11 +285,23 @@
         },
         "target_weight": {
           "name": "Target weight",
-          "description": "Only accepted when the goal is defined by target weight."
+          "description": "Not accepted when the goal is defined by change per week and end date, which calculates it."
         },
         "rate_per_week": {
           "name": "Change per week",
-          "description": "Only accepted when the goal is defined by change per week."
+          "description": "Change per week in kg. Not accepted when the goal is defined by target weight and end date. Switches the goal to kg."
+        },
+        "rate_per_week_fast": {
+          "name": "Change per week, range up to",
+          "description": "The other end of a range, in kg. Leave out for a single value."
+        },
+        "rate_percent_per_week": {
+          "name": "Change per week in percent",
+          "description": "Change per week in percent of the weight. Switches the goal to percent."
+        },
+        "rate_percent_per_week_fast": {
+          "name": "Change per week in percent, range up to",
+          "description": "The other end of a range, in percent."
         },
         "start_date": {
           "name": "Start date",
@@ -264,7 +309,7 @@
         },
         "end_date": {
           "name": "End date",
-          "description": "Last day of the goal."
+          "description": "Last day of the goal. Not accepted when the goal is defined by target weight and change per week, which calculates it."
         },
         "tolerance": {
           "name": "On track tolerance",
@@ -290,7 +335,7 @@
         },
         "goal_mode": {
           "name": "Define the goal by",
-          "description": "Which of target weight and change per week you set; the other is calculated."
+          "description": "Which two of target weight, change per week and end date you set; the third is calculated."
         },
         "start_weight": {
           "name": "Start weight",
@@ -298,11 +343,23 @@
         },
         "target_weight": {
           "name": "Target weight",
-          "description": "Required when the goal is defined by target weight."
+          "description": "Required unless the goal is defined by change per week and end date."
         },
         "rate_per_week": {
           "name": "Change per week",
-          "description": "Required when the goal is defined by change per week. Negative to lose weight."
+          "description": "Change per week in kg; required, in kg or in percent, when the goal is defined by its change. Negative to lose weight."
+        },
+        "rate_per_week_fast": {
+          "name": "Change per week, range up to",
+          "description": "The other end of a range, in kg. Leave out for a single value."
+        },
+        "rate_percent_per_week": {
+          "name": "Change per week in percent",
+          "description": "The change in percent of the weight instead of in kg."
+        },
+        "rate_percent_per_week_fast": {
+          "name": "Change per week in percent, range up to",
+          "description": "The other end of a range, in percent."
         },
         "start_date": {
           "name": "Start date",
@@ -310,7 +367,7 @@
         },
         "end_date": {
           "name": "End date",
-          "description": "Last day of the goal; it counts in full."
+          "description": "Last day of the goal; it counts in full. Not needed when the goal is defined by target weight and change per week."
         },
         "tolerance": {
           "name": "On track tolerance",
@@ -459,6 +516,24 @@
     },
     "missing_goal_value": {
       "message": "Pass {field}; the goal is defined by it."
+    },
+    "rate_crosses_zero": {
+      "message": "Both ends of the range of the change must point the same way; 0 is allowed at one end."
+    },
+    "open_end_rate": {
+      "message": "The change has to lead to the target weight: not 0, and in its direction."
+    },
+    "open_end_too_long": {
+      "message": "At this change the target would take more than ten years."
+    },
+    "rate_units_mixed": {
+      "message": "Pass the change either in kg or in percent, not both."
+    },
+    "other_rate_unit": {
+      "message": "The goal plans its change in {unit}. Switch the unit first."
+    },
+    "rate_unit_target": {
+      "message": "A goal defined by target weight and end date calculates its change in kg. Define it by its change to plan in percent."
     }
   }
 }

@@ -6,11 +6,46 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The change per week in percent of the weight, next to kilograms.
+  `select.<name>_rate_unit` switches a running goal between the two and
+  converts the change at the start weight. The plan line of a change in
+  percent curves slightly, since each week is a share of the weight planned
+  for that week.
+- The change per week as a range, such as 0.25 to 0.5 kg or 0.5 to 1 % a week,
+  in kilograms and in percent. The plan becomes a funnel of two lines, and
+  everything between them, widened by the tolerance, is on track. New entities
+  `number.<name>_rate_per_week_fast`, `number.<name>_rate_percent_per_week` and
+  `number.<name>_rate_percent_per_week_fast` hold the ends.
+- A third goal mode, open end: target weight and change per week given, the
+  end date calculated. With a range the end date is a range too, from the
+  `end_date_fast` attribute to `date.<name>_end_date`.
+- With a range in the change per week and end date mode, the target is a
+  range; `number.<name>_target_weight` carries the fast end as
+  `target_weight_fast`.
+- `sensor.<name>_trend_percent`, the trend as a change per week in percent of
+  the weight, and the matching `trend_percent` badge.
+- The status sensor carries `rate_unit`, `rate`, `rate_fast` and `has_range`.
+- The card draws both lines of a range, the funnel as the band, and offers the
+  unit, the range and the open end in the goal editor and in **New goal**.
+- `weight_goal.create_goal` and `weight_goal.set_goal` take
+  `rate_percent_per_week` and the `_fast` ends; `create_goal` takes
+  `goal_mode: open_end`, where `end_date` is not needed.
+
 ### Changed
 
 - Requires Home Assistant 2026.1 or later. The fallback for the name
   `TargetSelectorData`, which Home Assistant replaced in 2026.1 and is
   removing, is gone. Contributed by @gjohansson-ST.
+- A goal defined by its change per week no longer turns `reached` while it
+  runs. It is about the change, so it is judged on its last day, and
+  `weight_goal_goal_reached` fires then, right before
+  `weight_goal_goal_ended`. Arriving early reads `ahead`.
+- `deviation` is measured to the nearer line of a range and is 0 inside it.
+  Without a range nothing changes.
+- With a range, `ahead` shows in purple in the card rather than in the success
+  colour: the fast end says faster is not wanted.
 
 ## [0.11.0] - 2026-11-13
 

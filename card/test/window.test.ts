@@ -10,11 +10,18 @@ const NOW = Date.UTC(2026, 8, 2); // 2 September 2026
 const BEGIN = Date.UTC(2026, 5, 14); // 14 June 2026
 const FINISH = Date.UTC(2026, 8, 21); // 21 September 2026
 
+const WEEKS = (FINISH - BEGIN) / (7 * DAY);
+const LINE = { rate: -6 / WEEKS, percent: false, weeks: WEEKS };
+
 const GOAL: Goal = {
   startWeight: 80,
   targetWeight: 74,
   begin: BEGIN,
   finish: FINISH,
+  weeks: WEEKS,
+  slow: LINE,
+  fast: LINE,
+  hasRange: false,
 };
 
 /** Readings that reach a week further back than the goal does. */

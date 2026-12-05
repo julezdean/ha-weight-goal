@@ -5,7 +5,7 @@
  * once keeps the "what if this entity is missing" handling in a single spot.
  */
 
-import { buildGoal, directionOf, type Goal } from "./plan";
+import { buildGoal, directionOf, type Goal, type GoalMode, type RateUnit } from "./plan";
 import {
   attributeOf,
   numberOf,
@@ -34,7 +34,11 @@ export interface GoalModel {
   direction: Direction | null;
   tolerance: number;
   /** From the status attributes; absent on integration versions before 0.2. */
-  goalMode: "target" | "rate" | null;
+  goalMode: GoalMode | null;
+  /** Unit of the change per week; kg on versions before percent. */
+  rateUnit: RateUnit;
+  /** Whether the change is a range, so the plan is a funnel. */
+  hasRange: boolean;
   trendWindowDays: number | null;
 
   unit: string;
@@ -44,7 +48,6 @@ export interface GoalModel {
 
   startWeight: number | null;
   targetWeight: number | null;
-  ratePerWeek: number | null;
   startDate: string | null;
   endDate: string | null;
 
@@ -86,7 +89,24 @@ export function readGoal(
   const endDate = textOf(hass, e.end_date);
 
   const timeZone = hass.config?.time_zone ?? "UTC";
-  const goal = buildGoal(startWeight, targetWeight, startDate, endDate, timeZone);
+  const goalMode = attributeOf<GoalMode>(hass, e.status, "goal_mode") ?? null;
+  const rateUnit: RateUnit =
+    attributeOf<string>(hass, e.status, "rate_unit") === "percent" ? "percent" : "kg";
+  // The exact change from the status attributes: the number entities show it
+  // at two decimals, and the curve would drift from the integration's.
+  const goal = buildGoal(
+    {
+      startWeight,
+      targetWeight,
+      startDate,
+      endDate,
+      mode: goalMode,
+      unit: rateUnit,
+      rate: attributeOf<number>(hass, e.status, "rate") ?? null,
+      rateFast: attributeOf<number>(hass, e.status, "rate_fast") ?? null,
+    },
+    timeZone,
+  );
 
   const goals = readGoals(hass, e.active_goal);
   const otherGoals: GoalModel["otherGoals"] = [];
@@ -95,10 +115,16 @@ export function readGoal(
       continue;
     }
     const built = buildGoal(
-      summary.startWeight,
-      summary.targetWeight,
-      summary.startDate,
-      summary.endDate,
+      {
+        startWeight: summary.startWeight,
+        targetWeight: summary.targetWeight,
+        startDate: summary.startDate,
+        endDate: summary.endDate,
+        mode: summary.goalMode,
+        unit: summary.rateUnit,
+        rate: summary.rate,
+        rateFast: summary.rateFast,
+      },
       timeZone,
     );
     if (built) {
@@ -115,7 +141,9 @@ export function readGoal(
     status,
     direction: attrDirection ?? (goal ? directionOf(goal) : null),
     tolerance: attributeOf<number>(hass, e.status, "tolerance") ?? 0.5,
-    goalMode: attributeOf<"target" | "rate">(hass, e.status, "goal_mode") ?? null,
+    goalMode,
+    rateUnit,
+    hasRange: goal?.hasRange ?? false,
     trendWindowDays:
       attributeOf<number>(hass, e.status, "trend_window_days") ?? null,
 
@@ -126,7 +154,6 @@ export function readGoal(
 
     startWeight,
     targetWeight,
-    ratePerWeek: numberOf(hass, e.rate_per_week),
     startDate,
     endDate,
 
@@ -190,16 +217,26 @@ export function readGoals(
     const weight = numberOrNull(result?.weight);
     const timestamp =
       typeof result?.timestamp === "string" ? Date.parse(result.timestamp) : NaN;
+    const goalMode =
+      row.goal_mode === "rate" || row.goal_mode === "open_end" ? row.goal_mode : "target";
+    const rateUnit = row.rate_unit === "percent" ? "percent" : "kg";
+    const percent = rateUnit === "percent";
     out.push({
       id: String(row.id ?? ""),
       name: String(row.name ?? ""),
       active: row.active === true,
-      goalMode: row.goal_mode === "rate" ? "rate" : "target",
+      goalMode,
       startWeight: numberOrNull(row.start_weight),
       targetWeight: numberOrNull(row.target_weight),
-      ratePerWeek: numberOrNull(row.rate_per_week),
+      targetWeightFast: numberOrNull(row.target_weight_fast),
+      rateUnit,
+      rate: numberOrNull(percent ? row.rate_percent_per_week : row.rate_per_week),
+      rateFast: numberOrNull(
+        percent ? row.rate_percent_per_week_fast : row.rate_per_week_fast,
+      ),
       startDate: textOrNull(row.start_date),
       endDate: textOrNull(row.end_date),
+      endDateFast: textOrNull(row.end_date_fast),
       result:
         weight === null || !Number.isFinite(timestamp)
           ? null

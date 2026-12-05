@@ -53,6 +53,34 @@ set_goal:
           min: -5
           max: 5
           step: 0.01
+          unit_of_measurement: kg/w
+          mode: box
+    rate_per_week_fast:
+      required: false
+      selector:
+        number:
+          min: -5
+          max: 5
+          step: 0.01
+          unit_of_measurement: kg/w
+          mode: box
+    rate_percent_per_week:
+      required: false
+      selector:
+        number:
+          min: -5
+          max: 5
+          step: 0.01
+          unit_of_measurement: "%/w"
+          mode: box
+    rate_percent_per_week_fast:
+      required: false
+      selector:
+        number:
+          min: -5
+          max: 5
+          step: 0.01
+          unit_of_measurement: "%/w"
           mode: box
     start_date:
       required: false
@@ -101,6 +129,7 @@ create_goal:
           options:
             - target
             - rate
+            - open_end
           translation_key: goal_mode
     start_weight:
       required: false
@@ -127,13 +156,41 @@ create_goal:
           min: -5
           max: 5
           step: 0.01
+          unit_of_measurement: kg/w
+          mode: box
+    rate_per_week_fast:
+      required: false
+      selector:
+        number:
+          min: -5
+          max: 5
+          step: 0.01
+          unit_of_measurement: kg/w
+          mode: box
+    rate_percent_per_week:
+      required: false
+      selector:
+        number:
+          min: -5
+          max: 5
+          step: 0.01
+          unit_of_measurement: "%/w"
+          mode: box
+    rate_percent_per_week_fast:
+      required: false
+      selector:
+        number:
+          min: -5
+          max: 5
+          step: 0.01
+          unit_of_measurement: "%/w"
           mode: box
     start_date:
       required: false
       selector:
         date:
     end_date:
-      required: true
+      required: false
       selector:
         date:
     tolerance:

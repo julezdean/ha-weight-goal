@@ -1,7 +1,7 @@
 import { LitElement, css, html, nothing, type TemplateResult } from "lit";
 import { customElement, property } from "lit/decorators.js";
 
-import { STATUS_COLOR } from "../const";
+import { statusColor } from "../const";
 import { formatNumber } from "../lib/format";
 import { localize } from "../localize";
 import { sharedStyles } from "../shared-styles";
@@ -24,7 +24,7 @@ export class WgProgress extends LitElement {
     if (!model || (model.weightProgress === null && model.timeProgress === null)) {
       return nothing;
     }
-    const colour = STATUS_COLOR[model.status] ?? STATUS_COLOR.on_track;
+    const colour = statusColor(model, "on_track");
 
     return html`
       ${this._bar(

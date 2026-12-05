@@ -65,18 +65,22 @@ export const ENTITY_KEYS = {
     "start_weight",
     "target_weight",
     "rate_per_week",
+    "rate_per_week_fast",
+    "rate_percent_per_week",
+    "rate_percent_per_week_fast",
     "tolerance",
     "overdue_days",
     "manual_weight",
   ],
   date: ["start_date", "end_date", "manual_date"],
   button: ["record_weight"],
-  select: ["active_goal"],
+  select: ["active_goal", "rate_unit"],
   sensor: [
     "weight",
     "target_weight_today",
     "deviation",
     "trend",
+    "trend_percent",
     "weight_progress",
     "time_progress",
     "remaining",
@@ -123,12 +127,21 @@ export interface GoalSummary {
   id: string;
   name: string;
   active: boolean;
-  goalMode: "target" | "rate";
+  goalMode: "target" | "rate" | "open_end";
   startWeight: number | null;
   targetWeight: number | null;
-  ratePerWeek: number | null;
+  /** Where the fast end of a range arrives, in rate mode. */
+  targetWeightFast: number | null;
+  rateUnit: "kg" | "percent";
+  /** The change per week in `rateUnit`; the slow end of a range. */
+  rate: number | null;
+  /** The fast end of a range, or `null` without one. */
+  rateFast: number | null;
   startDate: string | null;
+  /** The latest end of a range. */
   endDate: string | null;
+  /** Where the fast end of a range arrives, in open end mode. */
+  endDateFast: string | null;
   /** Only once the last day is over: the last weight inside the period. */
   result: { weight: number; timestamp: number; reached: boolean } | null;
 }
@@ -252,6 +265,7 @@ export type BuiltinBadge =
   | "last_measurement"
   | "projected_date"
   | "trend"
+  | "trend_percent"
   | "deviation"
   | "remaining"
   | "target_weight_today"

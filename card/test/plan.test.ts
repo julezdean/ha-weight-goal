@@ -5,12 +5,27 @@ import {
   buildGoal,
   directionOf,
   directionSign,
+  offPlan,
+  planInstants,
   plannedWeight,
+  plannedWeights,
   todayInZone,
+  weeksToReach,
   zonedMidnight,
+  type GoalInput,
 } from "../src/lib/plan";
 
 const TZ = "Europe/Berlin";
+const WEEK_MS = 7 * 86_400_000;
+
+function goalOf(
+  startWeight: number | null,
+  targetWeight: number | null,
+  startDate: string | null,
+  endDate: string | null,
+): GoalInput {
+  return { startWeight, targetWeight, startDate, endDate };
+}
 
 describe("zonedMidnight", () => {
   it("returns wall clock midnight in the given zone", () => {
@@ -42,30 +57,30 @@ describe("addDays", () => {
 
 describe("buildGoal", () => {
   it("needs both weights and both dates", () => {
-    expect(buildGoal(null, 73, "2026-03-01", "2026-06-30", TZ)).toBeNull();
-    expect(buildGoal(84, null, "2026-03-01", "2026-06-30", TZ)).toBeNull();
-    expect(buildGoal(84, 73, null, "2026-06-30", TZ)).toBeNull();
-    expect(buildGoal(84, 73, "2026-03-01", null, TZ)).toBeNull();
+    expect(buildGoal(goalOf(null, 73, "2026-03-01", "2026-06-30"), TZ)).toBeNull();
+    expect(buildGoal(goalOf(84, null, "2026-03-01", "2026-06-30"), TZ)).toBeNull();
+    expect(buildGoal(goalOf(84, 73, null, "2026-06-30"), TZ)).toBeNull();
+    expect(buildGoal(goalOf(84, 73, "2026-03-01", null), TZ)).toBeNull();
   });
 
   it("rejects a range shorter than a day", () => {
-    expect(buildGoal(84, 73, "2026-06-30", "2026-06-29", TZ)).toBeNull();
+    expect(buildGoal(goalOf(84, 73, "2026-06-30", "2026-06-29"), TZ)).toBeNull();
   });
 
   it("accepts a single day goal, because the end day counts in full", () => {
-    const goal = buildGoal(84, 83, "2026-06-30", "2026-06-30", TZ);
+    const goal = buildGoal(goalOf(84, 83, "2026-06-30", "2026-06-30"), TZ);
     expect(goal).not.toBeNull();
     expect(goal!.finish - goal!.begin).toBe(86_400_000);
   });
 
   it("runs to midnight after the end day", () => {
-    const goal = buildGoal(84, 73, "2026-03-01", "2026-06-30", TZ)!;
+    const goal = buildGoal(goalOf(84, 73, "2026-03-01", "2026-06-30"), TZ)!;
     expect(goal.finish).toBe(zonedMidnight("2026-07-01", TZ));
   });
 });
 
 describe("plannedWeight", () => {
-  const goal = buildGoal(80, 70, "2026-01-01", "2026-01-10", TZ)!;
+  const goal = buildGoal(goalOf(80, 70, "2026-01-01", "2026-01-10"), TZ)!;
 
   it("starts at the start weight and ends at the target", () => {
     expect(plannedWeight(goal, goal.begin)).toBeCloseTo(80, 9);
@@ -85,15 +100,15 @@ describe("plannedWeight", () => {
 
 describe("direction", () => {
   it("classifies the three cases", () => {
-    expect(directionOf(buildGoal(84, 73, "2026-01-01", "2026-06-30", TZ)!)).toBe("lose");
-    expect(directionOf(buildGoal(63, 70, "2026-01-01", "2026-06-30", TZ)!)).toBe("gain");
-    expect(directionOf(buildGoal(73, 73, "2026-01-01", "2026-06-30", TZ)!)).toBe(
+    expect(directionOf(buildGoal(goalOf(84, 73, "2026-01-01", "2026-06-30"), TZ)!)).toBe("lose");
+    expect(directionOf(buildGoal(goalOf(63, 70, "2026-01-01", "2026-06-30"), TZ)!)).toBe("gain");
+    expect(directionOf(buildGoal(goalOf(73, 73, "2026-01-01", "2026-06-30"), TZ)!)).toBe(
       "maintain",
     );
   });
 
   it("treats a difference under the epsilon as maintain", () => {
-    expect(directionOf(buildGoal(73, 73.005, "2026-01-01", "2026-06-30", TZ)!)).toBe(
+    expect(directionOf(buildGoal(goalOf(73, 73.005, "2026-01-01", "2026-06-30"), TZ)!)).toBe(
       "maintain",
     );
   });
@@ -105,6 +120,135 @@ describe("direction", () => {
   });
 });
 
+describe("a range of the change", () => {
+  // The same goal the integration's tests use: 80 kg, ten weeks from 1 March,
+  // 0.25 to 0.5 kg a week. In UTC, so whole weeks are whole multiples.
+  const goal = buildGoal(
+    {
+      startWeight: 80,
+      targetWeight: 77.5,
+      startDate: "2026-03-01",
+      endDate: "2026-05-09",
+      mode: "rate",
+      unit: "kg",
+      rate: -0.25,
+      rateFast: -0.5,
+    },
+    "UTC",
+  )!;
+
+  it("draws a slow and a fast line", () => {
+    expect(goal.hasRange).toBe(true);
+    const [slow, fast] = plannedWeights(goal, goal.begin + 4 * WEEK_MS);
+    expect(slow).toBeCloseTo(79, 9);
+    expect(fast).toBeCloseTo(78, 9);
+    expect(plannedWeight(goal, goal.begin + 4 * WEEK_MS)).toBeCloseTo(79, 9);
+  });
+
+  it("counts everything between the lines as on plan", () => {
+    const at = goal.begin + 4 * WEEK_MS;
+    expect(offPlan(goal, at, 78.5)).toBe(0);
+    expect(offPlan(goal, at, 77.3)).toBeCloseTo(-0.7, 9);
+    expect(offPlan(goal, at, 79.6)).toBeCloseTo(0.6, 9);
+  });
+
+  it("takes the direction from the fast end, so holding at one end still loses", () => {
+    const holding = buildGoal(
+      {
+        startWeight: 80,
+        targetWeight: 80,
+        startDate: "2026-03-01",
+        endDate: "2026-05-09",
+        mode: "rate",
+        unit: "kg",
+        rate: 0,
+        rateFast: -0.5,
+      },
+      "UTC",
+    )!;
+    expect(directionOf(holding)).toBe("lose");
+  });
+
+  it("is no range when both ends are the same", () => {
+    const single = buildGoal(
+      {
+        startWeight: 80,
+        targetWeight: 75,
+        startDate: "2026-03-01",
+        endDate: "2026-05-09",
+        mode: "rate",
+        unit: "kg",
+        rate: -0.5,
+        rateFast: -0.5,
+      },
+      "UTC",
+    )!;
+    expect(single.hasRange).toBe(false);
+    expect(planInstants(single, single.begin, single.finish)).toEqual([
+      single.begin,
+      single.finish,
+    ]);
+  });
+});
+
+describe("a change in percent", () => {
+  const goal = buildGoal(
+    {
+      startWeight: 80,
+      targetWeight: 80 * 0.99 ** 10,
+      startDate: "2026-03-01",
+      endDate: "2026-05-09",
+      mode: "rate",
+      unit: "percent",
+      rate: -1,
+    },
+    "UTC",
+  )!;
+
+  it("compounds on the planned weight", () => {
+    expect(plannedWeight(goal, goal.begin + 5 * WEEK_MS)).toBeCloseTo(80 * 0.99 ** 5, 9);
+    expect(plannedWeight(goal, goal.finish)).toBeCloseTo(80 * 0.99 ** 10, 9);
+  });
+
+  it("is drawn from enough points to bend", () => {
+    expect(planInstants(goal, goal.begin, goal.finish).length).toBeGreaterThan(10);
+  });
+});
+
+describe("an open end", () => {
+  const goal = buildGoal(
+    {
+      startWeight: 80,
+      targetWeight: 75,
+      startDate: "2026-03-01",
+      endDate: "2026-07-18",
+      mode: "open_end",
+      unit: "kg",
+      rate: -0.25,
+      rateFast: -0.5,
+    },
+    "UTC",
+  )!;
+
+  it("lets the fast line arrive and stay on the target", () => {
+    const [slow, fast] = plannedWeights(goal, goal.begin + 13 * WEEK_MS);
+    expect(fast).toBeCloseTo(75, 9);
+    expect(slow).toBeCloseTo(80 - 0.25 * 13, 9);
+    expect(plannedWeight(goal, goal.finish)).toBeCloseTo(75, 9);
+  });
+
+  it("draws the bend where the fast line arrives", () => {
+    const arrival = goal.begin + 10 * WEEK_MS;
+    expect(planInstants(goal, goal.begin, goal.finish)).toContain(arrival);
+  });
+
+  it("finds the weeks to the target in both units", () => {
+    expect(weeksToReach(80, 75, -0.5, false)).toBeCloseTo(10, 9);
+    expect(weeksToReach(80, 72, -1, true)).toBeCloseTo(Math.log(0.9) / Math.log(0.99), 9);
+    expect(weeksToReach(80, 75, 0.5, false)).toBeNull();
+    expect(weeksToReach(80, 75, 0, false)).toBeNull();
+  });
+});
 
 describe("todayInZone", () => {
   afterEach(() => {

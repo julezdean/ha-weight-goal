@@ -33,12 +33,15 @@ interface BuiltinDefinition {
   relative?: boolean;
   /** Deviation and trend only mean something with their sign. */
   signed?: boolean;
+  /** The change per week: read in the goal's unit, both ends of a range. */
+  rate?: boolean;
 }
 
 const BUILTIN: Record<Exclude<BuiltinBadge, "source">, BuiltinDefinition> = {
   last_measurement: { key: "last_measurement", icon: "mdi:clock-outline", relative: true },
   projected_date: { key: "projected_date", icon: "mdi:calendar-clock", relative: true },
   trend: { key: "trend", icon: "mdi:chart-line-variant", signed: true },
+  trend_percent: { key: "trend_percent", icon: "mdi:percent-outline", signed: true },
   deviation: { key: "deviation", icon: "mdi:plus-minus-variant", signed: true },
   remaining: { key: "remaining", icon: "mdi:flag-checkered" },
   target_weight_today: { key: "target_weight_today", icon: "mdi:target" },
@@ -46,7 +49,7 @@ const BUILTIN: Record<Exclude<BuiltinBadge, "source">, BuiltinDefinition> = {
   time_progress: { key: "time_progress", icon: "mdi:calendar-range" },
   start_weight: { key: "start_weight", icon: "mdi:ray-start" },
   target_weight: { key: "target_weight", icon: "mdi:ray-end" },
-  rate_per_week: { key: "rate_per_week", icon: "mdi:speedometer" },
+  rate_per_week: { key: "rate_per_week", icon: "mdi:speedometer", rate: true },
   start_date: { key: "start_date", icon: "mdi:calendar-start" },
   end_date: { key: "end_date", icon: "mdi:calendar-end" },
 };
@@ -101,14 +104,28 @@ function builtinBadge(
   name: Exclude<BuiltinBadge, "source">,
 ): ResolvedBadge | null {
   const definition = BUILTIN[name];
-  const entityId = model.context.entities[definition.key];
+  const entities = model.context.entities;
+  const percent = definition.rate && model.rateUnit === "percent";
+  const entityId = percent ? entities.rate_percent_per_week : entities[definition.key];
   const state = stateOf(hass, entityId);
   if (!entityId || !isUsable(state)) {
     return null;
   }
 
   let text: string;
-  if (definition.relative) {
+  if (definition.rate && model.hasRange) {
+    const fast = stateOf(
+      hass,
+      percent ? entities.rate_percent_per_week_fast : entities.rate_per_week_fast,
+    );
+    const unit = (state!.attributes.unit_of_measurement as string) ?? "";
+    const slowValue = Number(state!.state);
+    const fastValue = Number(fast?.state);
+    text =
+      isUsable(fast) && Number.isFinite(slowValue) && Number.isFinite(fastValue)
+        ? `${formatSigned(hass, slowValue, 2)} … ${formatSigned(hass, fastValue, 2)}${unit ? ` ${unit}` : ""}`
+        : formatState(hass, state);
+  } else if (definition.relative) {
     const parsed = Date.parse(state!.state);
     if (!Number.isFinite(parsed)) {
       return null;

@@ -39,6 +39,20 @@ CONF_END_DATE: Final = "end_date"
 CONF_TOLERANCE: Final = "tolerance"
 CONF_OVERDUE_DAYS: Final = "overdue_days"
 
+#: Whether the weekly change is given in kilograms or in percent of the
+#: planned weight. Only a goal planned by its change has one; a goal planned
+#: by its target always derives kilograms.
+CONF_RATE_UNIT: Final = "rate_unit"
+#: The other end of an optional range of the weekly change. Without one the
+#: change is a single value, and so is everything derived from it.
+CONF_RATE_PER_WEEK_FAST: Final = "rate_per_week_fast"
+CONF_RATE_PERCENT_PER_WEEK: Final = "rate_percent_per_week"
+CONF_RATE_PERCENT_PER_WEEK_FAST: Final = "rate_percent_per_week_fast"
+#: Derived from a range: where the fast end of the plan arrives. In rate mode
+#: that is a second target weight, in open end mode a second, earlier end date.
+CONF_TARGET_WEIGHT_FAST: Final = "target_weight_fast"
+CONF_END_DATE_FAST: Final = "end_date_fast"
+
 #: Everything that defines a goal. ``CONF_GOAL_MODE`` belongs to the goal too:
 #: one goal can be planned by its target, the next by its weekly rate. So do
 #: the tolerance, which decides how a goal came out, and the weigh-in rhythm,
@@ -47,9 +61,15 @@ GOAL_KEYS: Final = (
     CONF_GOAL_MODE,
     CONF_START_WEIGHT,
     CONF_TARGET_WEIGHT,
+    CONF_TARGET_WEIGHT_FAST,
+    CONF_RATE_UNIT,
     CONF_RATE_PER_WEEK,
+    CONF_RATE_PER_WEEK_FAST,
+    CONF_RATE_PERCENT_PER_WEEK,
+    CONF_RATE_PERCENT_PER_WEEK_FAST,
     CONF_START_DATE,
     CONF_END_DATE,
+    CONF_END_DATE_FAST,
     CONF_TOLERANCE,
     CONF_OVERDUE_DAYS,
 )
@@ -62,9 +82,17 @@ CONF_SCRIPT_OVERDUE: Final = "script_overdue"
 
 # --- Goal modes ---------------------------------------------------------------
 
+#: Of target weight, weekly change and end date two are given and the third is
+#: derived. Each mode is named after what it is planned by; the third mode,
+#: target and change with the end derived, has no end date of its own.
 MODE_TARGET: Final = "target"
 MODE_RATE: Final = "rate"
-GOAL_MODES: Final = [MODE_TARGET, MODE_RATE]
+MODE_OPEN_END: Final = "open_end"
+GOAL_MODES: Final = [MODE_TARGET, MODE_RATE, MODE_OPEN_END]
+
+RATE_UNIT_KG: Final = "kg"
+RATE_UNIT_PERCENT: Final = "percent"
+RATE_UNITS: Final = [RATE_UNIT_KG, RATE_UNIT_PERCENT]
 
 # --- Defaults -----------------------------------------------------------------
 
@@ -103,6 +131,9 @@ CATCHUP_GRACE_HOURS: Final = 24
 MAX_PROJECTION_DAYS: Final = 3650
 
 RATE_LIMIT_PER_WEEK: Final = 5.0
+#: The same bound for a change in percent: 5 % of the weight a week is far
+#: beyond anything a plan should ask for, in either direction.
+RATE_LIMIT_PERCENT: Final = 5.0
 
 #: Option of the active goal select that stands for "no goal active". Goal
 #: names are free text, so this one name is refused for a goal.
@@ -115,6 +146,11 @@ STORAGE_VERSION: Final = 1
 KEY_START_WEIGHT: Final = "start_weight"
 KEY_TARGET_WEIGHT: Final = "target_weight"
 KEY_RATE_PER_WEEK: Final = "rate_per_week"
+KEY_RATE_PER_WEEK_FAST: Final = "rate_per_week_fast"
+KEY_RATE_PERCENT_PER_WEEK: Final = "rate_percent_per_week"
+KEY_RATE_PERCENT_PER_WEEK_FAST: Final = "rate_percent_per_week_fast"
+KEY_RATE_UNIT: Final = "rate_unit"
+KEY_TREND_PERCENT: Final = "trend_percent"
 KEY_TOLERANCE: Final = "tolerance"
 KEY_OVERDUE_DAYS: Final = "overdue_days"
 KEY_MANUAL_WEIGHT: Final = "manual_weight"

@@ -26,8 +26,11 @@ polled, and nothing leaves your instance.
   them next to the active one.
 - Works with a smart scale entity or with weights entered by hand, or both.
 - Losing, maintaining and gaining goals. The status knows which way is good.
-- The goal is defined either by a target weight or by a change per week. The
-  other value is calculated and read only, so the two can never drift apart.
+- A goal is defined by two of target weight, change per week and end date. The
+  third is calculated and read only, so they can never drift apart.
+- The change per week in kilograms or in percent of the weight, as one value
+  or as a range such as 0.5 to 1 % a week. Everything between the two ends is
+  on plan.
 - Status with a tolerance band: `ahead`, `on_track`, `behind`,
   `reached`, `ended`, `upcoming`, `no_goal`.
 - Events on the event bus, plus optional actions you can configure in the UI.
@@ -94,10 +97,12 @@ it.
 | Field | Meaning |
 | --- | --- |
 | Name | Shown in the goal list and in `select.<name>_active_goal`, so it has to differ from the other goals of the person. `none` is taken. |
-| Define the goal by | Target weight, or change per week. Whichever you pick is the value you set; the other is calculated. Each goal has its own. |
+| Define the goal by | Target weight and end date, change per week and end date, or target weight and change per week (an open end). The two you pick are the values you set; the third is calculated. Each goal has its own. |
 | Make it the active goal | On by default. Switch it off to record a goal from the past, or one you plan for later. |
 | Start weight, start and end date | Today and the latest weight are suggested, nothing more. The end day counts towards the goal in full. |
-| Target weight or change per week | Whichever the goal is defined by. |
+| Target weight, end date | Whichever the goal is defined by. |
+| Unit of the change | Kilograms or percent of the weight per week. Not asked when the goal is defined by target weight and end date; that change is always in kilograms. |
+| Change per week, range up to | The change per week, and optionally the other end of a range. Negative loses, positive gains. Leave **Range up to** empty for a single value. |
 | On track tolerance | How far you may deviate from the plan before the status changes, 0.5 kg unless the active goal has another. A goal that ends at most this far from its target counts as reached. |
 | Remind after | Days without a measurement before the reminder fires, 3 unless the active goal has another. **0 switches it off**, together with its event and action. Without an active goal there is no reminder. |
 
@@ -118,7 +123,41 @@ the outcome of another. The outcome is remembered, so it survives the readings
 it came from leaving the two year history.
 
 While a goal runs, the status turns `reached` only once the target itself is
-reached. Inside the tolerance before that it is `on_track`.
+reached. Inside the tolerance before that it is `on_track`. A goal defined by
+its change per week is the exception: it is about the change, not a weight, so
+it never turns `reached` while it runs and is judged on its last day only.
+Arriving early is `ahead`. If it came out reached, `weight_goal_goal_reached`
+fires right before `weight_goal_goal_ended`.
+
+### Change per week: percent and ranges
+
+**Percent** is a share of the weight the plan has reached that week, so the
+plan line curves slightly: 1 % a week from 90 kg is 0.9 kg in the first week
+and 0.83 kg in the ninth. It is computed from the start weight, not from your
+readings, so the line stays where it is when a reading jumps. Switching the
+unit of a running goal converts the change at the start weight.
+
+**A range** draws two plan lines from the start weight, a slow one and a fast
+one, and everything between them is on plan. The tolerance widens that funnel
+on both sides. The status is `behind` beyond the slow line, `ahead` beyond the
+fast one, and `on_track` in between. A slow end of 0 means holding or changing
+up to the fast end.
+
+A range moves the calculated value with it:
+
+- Defined by change and end date, the target becomes a range.
+  `number.<name>_target_weight` is where the slow end arrives, and its
+  `target_weight_fast` attribute where the fast end does.
+- Defined by target and change (open end), the end date becomes a range.
+  `date.<name>_end_date` is when the slow end arrives, the latest, and its
+  `end_date_fast` attribute when the fast one does. Each line stops at the
+  target.
+
+With a range, `target_weight_today` is the slow line, with the fast one as its
+`target_weight_today_fast` attribute. `deviation` is the distance to the
+nearer line and 0 inside the funnel. Progress, remaining and the projection
+aim at the target, which with a range is the slow end; with a slow end of 0
+that is the start weight, so `weight_progress` stays unknown.
 
 Updating from 0.10 or earlier turns the one goal there was into the first goal
 of the list, named after its period, and makes it active. The on track
@@ -136,27 +175,33 @@ instance runs in. Display names are translated.
 | --- | --- | --- |
 | `select.<name>_active_goal` | Select | The active goal, by name, or `none`. Carries the whole goal list as the `goals` attribute, with values and outcome, for cards and templates. The attribute is not written to the recorder. |
 | `number.<name>_start_weight` | Number | Weight the active goal starts from. |
-| `number.<name>_target_weight` | Number | Read only when the goal is defined by rate. |
-| `number.<name>_rate_per_week` | Number | Read only when the goal is defined by target weight. |
+| `number.<name>_target_weight` | Number | Read only when the goal is defined by change and end date. With a range, `target_weight_fast` is where the fast end arrives. |
+| `select.<name>_rate_unit` | Select | `kg` or `percent`, the unit the active goal plans its change in. Changing it converts the change at the start weight. A goal defined by target weight and end date only knows `kg`. |
+| `number.<name>_rate_per_week` | Number | Change per week in kg; the slow end of a range. Read only when the goal is defined by target weight and end date. |
+| `number.<name>_rate_per_week_fast` | Number | The fast end of a range in kg. Setting it opens a range; the same value as the slow end closes it. Unavailable when the goal is defined by target weight and end date. |
+| `number.<name>_rate_percent_per_week` | Number | Change per week in percent of the weight; the slow end of a range. |
+| `number.<name>_rate_percent_per_week_fast` | Number | The fast end of a range in percent. |
 | `number.<name>_tolerance` | Number | On track tolerance of the active goal. |
 | `number.<name>_overdue_days` | Number | Remind after, in days, of the active goal. 0 switches the reminder off. |
 | `number.<name>_manual_weight` | Number | Holds a weight until you confirm it. Nothing is recorded by typing alone. Unavailable while a weight source is configured, unless you switch manual entry back on. |
 | `date.<name>_manual_date` | Date | The day that weight is recorded for. Shows today until you pick another one, and goes back to today after each reading. Days in the future are refused. |
 | `date.<name>_start_date` | Date | First day of the goal. |
-| `date.<name>_end_date` | Date | Last day of the goal. It counts towards the goal in full. |
+| `date.<name>_end_date` | Date | Last day of the goal. It counts towards the goal in full. Read only for an open end, where `end_date_fast` is when the fast end of a range arrives. |
 | `button.<name>_record_weight` | Button | Records the weight held above. Unavailable while there is nothing to confirm. |
 | `sensor.<name>_weight` | Sensor | The current weight. This is the entity with the history. |
-| `sensor.<name>_target_weight_today` | Sensor | Where the plan says you should be. |
-| `sensor.<name>_deviation` | Sensor | Weight minus plan. Read the sign together with `direction`. |
+| `sensor.<name>_target_weight_today` | Sensor | Where the plan says you should be; the slow line of a range, with the fast one as `target_weight_today_fast`. |
+| `sensor.<name>_deviation` | Sensor | Weight minus plan, measured to the nearer line of a range and 0 between them. Read the sign together with `direction`. |
 | `sensor.<name>_trend` | Sensor | Change across the trend window. Unavailable when the window is 0. |
+| `sensor.<name>_trend_percent` | Sensor | The same window as a change per week in percent of the weight, to compare with a goal in percent. Unavailable when the window is 0. |
 | `sensor.<name>_weight_progress` | Sensor | Percent of the planned weight change achieved. Clamped to 0-100, so overshooting reads as 100. Unknown for a maintain goal and before the goal begins. |
 | `sensor.<name>_time_progress` | Sensor | Percent of the goal period elapsed. |
 | `sensor.<name>_remaining` | Sensor | Kilograms still to go, never negative. |
 | `sensor.<name>_projected_date` | Sensor | When you reach the target at the current pace. |
-| `sensor.<name>_status` | Sensor | Enum, see below. Carries `active_goal`, `direction`, `tolerance`, `goal_mode`, `min_weight`, `max_weight` and `trend_window_days` as attributes, so a card needs this one entity and nothing else to render correctly. |
+| `sensor.<name>_status` | Sensor | Enum, see below. Carries `active_goal`, `direction`, `tolerance`, `goal_mode`, `rate_unit`, `rate`, `rate_fast`, `has_range`, `min_weight`, `max_weight` and `trend_window_days` as attributes, so a card needs this one entity and nothing else to render correctly. |
 | `sensor.<name>_last_measurement` | Sensor | Timestamp of the latest measurement. |
 
-The goal numbers and the goal dates are unavailable while no goal is active.
+The goal numbers and the goal dates are unavailable while no goal is active,
+and the change entities of the unit the goal does not use are unavailable too.
 
 ### Status
 
@@ -164,8 +209,8 @@ The goal numbers and the goal dates are unavailable while no goal is active.
 | --- | --- |
 | `no_goal` | No goal is active. |
 | `upcoming` | The active goal begins on a later day. Until then there is no plan, so no deviation either. |
-| `on_track` | Inside the tolerance band. |
-| `ahead` | Beyond the plan in the direction of the goal. |
+| `on_track` | Inside the tolerance band, or inside the funnel of a range widened by it. |
+| `ahead` | Beyond the plan in the direction of the goal. With a range: faster than its fast end, which the card shows as a hint rather than as good news. |
 | `behind` | Beyond the plan against the direction of the goal. |
 | `reached` | The target has been hit. Can be lost again. |
 | `ended` | The end date has passed. |
@@ -257,15 +302,34 @@ data:
   end_date: "2027-06-30"
 ```
 
+A range in percent, with an open end:
+
+```yaml
+action: weight_goal.create_goal
+target:
+  entity_id: sensor.alex_status
+data:
+  name: Cut
+  goal_mode: open_end
+  target_weight: 72
+  rate_percent_per_week: -0.5
+  rate_percent_per_week_fast: -1
+```
+
 Start date and start weight default to today and the latest weight, the goal
-is defined by its target weight unless `goal_mode: rate` says otherwise, and
-the new goal becomes active unless `activate: false`. Of `target_weight` and
-`rate_per_week` only the one the goal mode names is used. The response holds
-the id of the new goal.
+is defined by its target weight and end date unless `goal_mode` says
+otherwise (`rate` or `open_end`), and the new goal becomes active unless
+`activate: false`. Of `target_weight`, the change and `end_date` only the two
+the goal mode names are used. The change is `rate_per_week` in kg or
+`rate_percent_per_week` in percent, each with an optional `_fast` field for the
+other end of a range; kilograms and percent in one call are refused. The
+response holds the id of the new goal.
 
 The action refuses what the dialog refuses: a name another goal of the person
 already has, the name `none`, an end date that is not after the start date, a
-missing goal value, and a missing start weight before the first reading.
+missing goal value, a range whose ends lie on both sides of zero, an open end
+whose change leads away from the target or takes longer than ten years, and a
+missing start weight before the first reading.
 
 ### Removing a wrong measurement
 
@@ -415,8 +479,8 @@ request rather than two.
 | Layer | Where it comes from |
 | --- | --- |
 | Other goals | The plan of every goal that is not active, as a thin line over its own period with its name at the end. No band: goals may overlap, and stacked bands would be unreadable. Off with `show.goals: false`. |
-| Plan line | Computed from start weight, target weight and the two dates of the active goal, over its period and nothing else. It is a straight line, so it is drawn exactly rather than sampled from recorded states. |
-| Tolerance band | The plan ± the on track tolerance. While a reading is inside the band the status is `on_track`, so the band is the status made visible. |
+| Plan line | Computed from the values of the active goal, over its period and nothing else. With a range two lines, the slow and the fast end, each with a dot where it arrives. A change in percent curves slightly and is sampled finely enough to look smooth; kilograms are straight and drawn exactly. |
+| Tolerance band | The plan ± the on track tolerance, or the funnel between the two lines of a range widened by it. While a reading is inside the band the status is `on_track`, so the band is the status made visible. |
 | Readings | The measurement history, see **Where the readings come from** below. |
 | Moving average | A trailing average over the raw readings. Off with `average: 0`. |
 | Projection | Dashed, from the last reading to `sensor.<name>_projected_date`. Absent when that sensor is unknown. |
@@ -502,10 +566,12 @@ The visual editor has the three under **Interactions**.
 ### Badges
 
 Built-in badge names, each showing the entity of the same name:
-`last_measurement`, `projected_date`, `trend`, `deviation`, `remaining`,
-`target_weight_today`, `weight_progress`, `time_progress`, `start_weight`,
-`target_weight`, `rate_per_week`, `start_date`, `end_date`. Plus `source`, which
-shows where the current reading came from.
+`last_measurement`, `projected_date`, `trend`, `trend_percent`, `deviation`,
+`remaining`, `target_weight_today`, `weight_progress`, `time_progress`,
+`start_weight`, `target_weight`, `rate_per_week`, `start_date`, `end_date`.
+Plus `source`, which shows where the current reading came from.
+`rate_per_week` shows the change in the unit the goal uses, and both ends of a
+range.
 
 A badge whose entity is missing or has no value is left out rather than shown
 empty, so a list may name badges that only some goals have.
@@ -779,7 +845,7 @@ instead.
 - **The rate is always `kg/w`.** Home Assistant has no device class for mass
   per time, so the change per week is not converted along with the other
   weights. On an imperial instance the weights show as pounds while the rate
-  stays in kilograms per week.
+  stays in kilograms per week. A change in percent does not have this problem.
 - **Time dependent behaviour across real days** has been verified with a frozen
   clock in the test suite, not by running for weeks.
 
@@ -883,7 +949,8 @@ cd card && npm run preview
 That serves the repository over HTTP on port 8765 — ES modules do not load over
 `file://` — and prints the URL: <http://localhost:8765/card/preview.html>.
 
-Forty-nine cards, covering every status, both goal modes, a goal list, both measurement
+Fifty-four cards, covering every status, all three goal modes, a range of the
+change in kilograms and in percent, a goal list, both measurement
 sources, all three ways the card discovers entities, a goal in pounds, the empty
 states (no goal, never weighed, entities missing) and the broken ones (writes
 rejected, readings unavailable, dangling anchor, config that throws). Each one

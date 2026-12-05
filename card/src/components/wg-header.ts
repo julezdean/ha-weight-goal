@@ -1,7 +1,7 @@
 import { LitElement, css, html, nothing, type TemplateResult } from "lit";
 import { customElement, property } from "lit/decorators.js";
 
-import { STATUS_COLOR, STATUS_ICON } from "../const";
+import { STATUS_ICON, statusColor } from "../const";
 import { formatNumber, stateOf } from "../lib/format";
 import { formatState, localize } from "../localize";
 import { sharedStyles } from "../shared-styles";
@@ -32,7 +32,7 @@ export class WgHeader extends LitElement {
       return nothing;
     }
     const status = model.status;
-    const colour = STATUS_COLOR[status] ?? STATUS_COLOR.no_goal;
+    const colour = statusColor(model);
 
     if (this.compact) {
       return html`

@@ -239,7 +239,52 @@ describe("adding a goal from the card", () => {
     const { hass, root, el } = await openForm();
     await submit(el, root);
     expect(hass.callService).not.toHaveBeenCalled();
-    expect(root.querySelector(".error")!.textContent).toContain("end date");
+    expect(root.querySelector(".error")!.textContent).toContain("Fill in every field");
+  });
+
+  async function pick(el: HTMLElement, select: HTMLSelectElement, value: string) {
+    select.value = value;
+    select.dispatchEvent(new Event("change"));
+    await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
+  }
+
+  it("sends a range in percent under the percent keys", async () => {
+    const { hass, root, el } = await openForm();
+    await pick(el, root.querySelector("select")!, "rate");
+    const selects = [...root.querySelectorAll("select")] as HTMLSelectElement[];
+    await pick(el, selects[1], "percent");
+    const inputs = [...root.querySelectorAll("input")] as HTMLInputElement[];
+    const [name, , , endDate, rate, rateFast] = inputs;
+    await type(el, name, "Cut");
+    await type(el, endDate, "2027-01-31");
+    await type(el, rate, "-0,5");
+    await type(el, rateFast, "-1");
+    await submit(el, root);
+
+    const data = (hass.callService as ReturnType<typeof vi.fn>).mock.calls[0][2];
+    expect(data.rate_percent_per_week).toBe(-0.5);
+    expect(data.rate_percent_per_week_fast).toBe(-1);
+    expect(data.rate_per_week).toBeUndefined();
+    expect(data.target_weight).toBeUndefined();
+  });
+
+  it("asks an open end for target and change, and no end date", async () => {
+    const { hass, root, el } = await openForm();
+    await pick(el, root.querySelector("select")!, "open_end");
+    expect(root.querySelectorAll("input[type=date]").length).toBe(1);
+    const inputs = [...root.querySelectorAll("input")] as HTMLInputElement[];
+    const [name, , , target, rate] = inputs;
+    await type(el, name, "Steady");
+    await type(el, target, "74");
+    await type(el, rate, "-0.5");
+    await submit(el, root);
+
+    const data = (hass.callService as ReturnType<typeof vi.fn>).mock.calls[0][2];
+    expect(data.goal_mode).toBe("open_end");
+    expect(data.target_weight).toBe(74);
+    expect(data.rate_per_week).toBe(-0.5);
+    expect(data.rate_per_week_fast).toBeUndefined();
+    expect(data.end_date).toBeUndefined();
   });
 
   it("shows what the integration refused and keeps the form open", async () => {
@@ -255,5 +300,163 @@ describe("adding a goal from the card", () => {
     await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
     expect(root.querySelector(".error")!.textContent).toContain("already has this name");
     expect(root.querySelector("form")).not.toBeNull();
+  });
+});
+
+describe("a goal with a range of the change", () => {
+  const RANGE = [
+    {
+      id: "r",
+      name: "Cut",
+      active: false,
+      goal_mode: "rate",
+      start_weight: 80,
+      target_weight: 76.1,
+      target_weight_fast: 72.35,
+      rate_unit: "percent",
+      rate_per_week: null,
+      rate_percent_per_week: -0.5,
+      rate_percent_per_week_fast: -1,
+      start_date: "2026-03-01",
+      end_date: "2026-05-09",
+      end_date_fast: null,
+      result: null,
+    },
+    {
+      id: "o",
+      name: "Steady",
+      active: true,
+      goal_mode: "open_end",
+      start_weight: 80,
+      target_weight: 75,
+      target_weight_fast: null,
+      rate_unit: "kg",
+      rate_per_week: -0.25,
+      rate_per_week_fast: -0.5,
+      start_date: "2026-03-01",
+      end_date: "2026-07-18",
+      end_date_fast: "2026-05-09",
+      result: null,
+    },
+  ];
+
+  it("reads the change in its own unit", () => {
+    const [cut, steady] = readGoals(buildHass(RANGE, "Steady"), SELECT);
+    expect(cut.rateUnit).toBe("percent");
+    expect(cut.rate).toBe(-0.5);
+    expect(cut.rateFast).toBe(-1);
+    expect(steady.goalMode).toBe("open_end");
+    expect(steady.rate).toBe(-0.25);
+    expect(steady.endDateFast).toBe("2026-05-09");
+  });
+
+  it("draws the other goal's curve, not a straight line", () => {
+    const model = readGoal(buildHass(RANGE, "Steady"), CONTEXT);
+    const cut = model.otherGoals[0].goal;
+    expect(cut.slow.percent).toBe(true);
+    expect(cut.hasRange).toBe(true);
+  });
+
+  it("lists both ends of a range", async () => {
+    const hass = buildHass(RANGE, "Steady");
+    const model = readGoal(hass, CONTEXT);
+    const el = await render("wg-goals", { hass, model });
+    const [steady, cut] = [...el.shadowRoot!.querySelectorAll("li")];
+    expect(cut.textContent).toContain("76.1 … 72.4");
+    expect(steady.textContent!.replace(/\s+/g, " ")).toMatch(/– .* … /);
+  });
+});
+
+describe("the goal editor of a goal planned by its change", () => {
+  function state(entityId: string, value: string, attributes: object = {}) {
+    return {
+      entity_id: entityId,
+      state: value,
+      attributes: { friendly_name: `Julien ${entityId.split(".")[1]}`, ...attributes },
+      last_changed: "",
+      last_updated: "",
+    };
+  }
+
+  function hassWith(mode: string, unit: string): HomeAssistant {
+    const hass = buildHass(GOALS);
+    const percent = unit === "percent";
+    Object.assign(hass.states, {
+      "sensor.julien_status": state("sensor.julien_status", "on_track", {
+        goal_mode: mode,
+        rate_unit: unit,
+        rate: -0.5,
+        rate_fast: -1,
+        has_range: true,
+      }),
+      "number.julien_target_weight": state("number.julien_target_weight", "76.1"),
+      "number.julien_rate_per_week": state(
+        "number.julien_rate_per_week",
+        percent ? "unavailable" : "-0.5",
+        { min: -5 },
+      ),
+      "number.julien_rate_per_week_fast": state(
+        "number.julien_rate_per_week_fast",
+        percent ? "unavailable" : "-1",
+        { min: -5 },
+      ),
+      "number.julien_rate_percent_per_week": state(
+        "number.julien_rate_percent_per_week",
+        percent ? "-0.5" : "unavailable",
+        { min: -5 },
+      ),
+      "number.julien_rate_percent_per_week_fast": state(
+        "number.julien_rate_percent_per_week_fast",
+        percent ? "-1" : "unavailable",
+        { min: -5 },
+      ),
+      "select.julien_rate_unit": state("select.julien_rate_unit", unit),
+      "date.julien_end_date": state("date.julien_end_date", "2026-05-09"),
+    });
+    return hass;
+  }
+
+  const ENTITIES = {
+    active_goal: SELECT,
+    status: "sensor.julien_status",
+    target_weight: "number.julien_target_weight",
+    rate_per_week: "number.julien_rate_per_week",
+    rate_per_week_fast: "number.julien_rate_per_week_fast",
+    rate_percent_per_week: "number.julien_rate_percent_per_week",
+    rate_percent_per_week_fast: "number.julien_rate_percent_per_week_fast",
+    rate_unit: "select.julien_rate_unit",
+    end_date: "date.julien_end_date",
+  };
+
+  it("shows the pair of the goal's unit and the unit to switch to", async () => {
+    const hass = hassWith("rate", "percent");
+    const model = readGoal(hass, { ...CONTEXT, entities: ENTITIES });
+    const el = await render("wg-goal-editor", { hass, model, open: true });
+    const root = el.shadowRoot!;
+    const values = [...root.querySelectorAll("input.number")].map(
+      (input) => (input as HTMLInputElement).value,
+    );
+    expect(values).toEqual(["76.1", "-0.5", "-1"]);
+    expect(root.textContent).toContain("%/w");
+    const select = root.querySelector("select")!;
+    expect(select.value).toBe("percent");
+    select.value = "kg";
+    select.dispatchEvent(new Event("change"));
+    expect(hass.callService).toHaveBeenCalledWith(
+      "select",
+      "select_option",
+      { option: "kg" },
+      { entity_id: "select.julien_rate_unit" },
+    );
+  });
+
+  it("marks the end date of an open end as calculated", async () => {
+    const hass = hassWith("open_end", "kg");
+    const model = readGoal(hass, { ...CONTEXT, entities: ENTITIES });
+    const el = await render("wg-goal-editor", { hass, model, open: true });
+    const date = el.shadowRoot!.querySelector("input[type=date]") as HTMLInputElement;
+    expect(date.disabled).toBe(true);
+    const target = el.shadowRoot!.querySelector("input.number") as HTMLInputElement;
+    expect(target.disabled).toBe(false);
   });
 });

@@ -12,11 +12,15 @@ import type { HomeAssistant } from "../types";
 
 interface Draft {
   name: string;
-  mode: "target" | "rate";
+  mode: "target" | "rate" | "open_end";
+  unit: "kg" | "percent";
   startDate: string;
   startWeight: string;
   endDate: string;
-  value: string;
+  target: string;
+  rate: string;
+  /** The other end of a range; empty for a single value. */
+  rateFast: string;
   activate: boolean;
 }
 
@@ -31,6 +35,9 @@ interface Draft {
  * Start date and start weight are only suggested: today and the latest
  * reading are the usual answer, not the only one, which is why there is no
  * "new goal from today" that would fix them.
+ *
+ * The fields follow the goal mode: two of target weight, change per week and
+ * end date, the same two the integration's dialog asks for.
  */
 @customElement("wg-new-goal")
 export class WgNewGoal extends LitElement {
@@ -60,7 +67,29 @@ export class WgNewGoal extends LitElement {
     }
 
     const unit = model.unit;
-    const rate = draft.mode === "rate";
+    const byTarget = draft.mode !== "rate";
+    const byRate = draft.mode !== "target";
+    const byEnd = draft.mode !== "open_end";
+    const rateUnit = draft.unit === "percent" ? "%" : unit;
+    const text = (key: keyof Draft, label: string, signed = false) => html`<label class="field">
+      <span class="muted">${label}</span>
+      <input
+        type="text"
+        inputmode=${signed ? "text" : "decimal"}
+        autocomplete="off"
+        .value=${draft[key] as string}
+        @input=${(e: Event) => this._set(key, (e.target as HTMLInputElement).value)}
+      />
+    </label>`;
+    const date = (key: "startDate" | "endDate", label: string) => html`<label class="field">
+      <span class="muted">${label}</span>
+      <input
+        type="date"
+        class=${hass.themes?.darkMode ? "dark" : ""}
+        .value=${draft[key]}
+        @input=${(e: Event) => this._set(key, (e.target as HTMLInputElement).value)}
+      />
+    </label>`;
     return html`
       <form class="form" @submit=${this._submit} novalidate>
         <label class="field wide">
@@ -79,52 +108,40 @@ export class WgNewGoal extends LitElement {
             @change=${(e: Event) =>
               this._set("mode", (e.target as HTMLSelectElement).value as Draft["mode"])}
           >
-            <option value="target" ?selected=${!rate}>${t("goals.form.mode_target")}</option>
-            <option value="rate" ?selected=${rate}>${t("goals.form.mode_rate")}</option>
+            <option value="target" ?selected=${draft.mode === "target"}>
+              ${t("goals.form.mode_target")}
+            </option>
+            <option value="rate" ?selected=${draft.mode === "rate"}>
+              ${t("goals.form.mode_rate")}
+            </option>
+            <option value="open_end" ?selected=${draft.mode === "open_end"}>
+              ${t("goals.form.mode_open_end")}
+            </option>
           </select>
         </label>
-        <label class="field">
-          <span class="muted">${t("goals.form.start_date")}</span>
-          <input
-            type="date"
-            class=${hass.themes?.darkMode ? "dark" : ""}
-            .value=${draft.startDate}
-            @input=${(e: Event) => this._set("startDate", (e.target as HTMLInputElement).value)}
-          />
-        </label>
-        <label class="field">
-          <span class="muted">${t("goals.form.start_weight", { unit })}</span>
-          <input
-            type="text"
-            inputmode="decimal"
-            autocomplete="off"
-            .value=${draft.startWeight}
-            @input=${(e: Event) => this._set("startWeight", (e.target as HTMLInputElement).value)}
-          />
-        </label>
-        <label class="field">
-          <span class="muted">${t("goals.form.end_date")}</span>
-          <input
-            type="date"
-            class=${hass.themes?.darkMode ? "dark" : ""}
-            .value=${draft.endDate}
-            @input=${(e: Event) => this._set("endDate", (e.target as HTMLInputElement).value)}
-          />
-        </label>
-        <label class="field">
-          <span class="muted"
-            >${rate
-              ? t("goals.form.rate", { unit })
-              : t("goals.form.target_weight", { unit })}</span
-          >
-          <input
-            type="text"
-            inputmode=${rate ? "text" : "decimal"}
-            autocomplete="off"
-            .value=${draft.value}
-            @input=${(e: Event) => this._set("value", (e.target as HTMLInputElement).value)}
-          />
-        </label>
+        ${date("startDate", t("goals.form.start_date"))}
+        ${text("startWeight", t("goals.form.start_weight", { unit }))}
+        ${byEnd ? date("endDate", t("goals.form.end_date")) : nothing}
+        ${byTarget ? text("target", t("goals.form.target_weight", { unit })) : nothing}
+        ${byRate
+          ? html`<label class="field wide">
+                <span class="muted">${t("goals.form.unit")}</span>
+                <select
+                  .value=${draft.unit}
+                  @change=${(e: Event) =>
+                    this._set("unit", (e.target as HTMLSelectElement).value as Draft["unit"])}
+                >
+                  <option value="kg" ?selected=${draft.unit === "kg"}>
+                    ${t("goal.unit_kg", { unit })}
+                  </option>
+                  <option value="percent" ?selected=${draft.unit === "percent"}>
+                    ${t("goal.unit_percent")}
+                  </option>
+                </select>
+              </label>
+              ${text("rate", t("goals.form.rate", { unit: rateUnit }), true)}
+              ${text("rateFast", t("goals.form.rate_fast", { unit: rateUnit }), true)}`
+          : nothing}
         <label class="check wide">
           <input
             type="checkbox"
@@ -155,10 +172,13 @@ export class WgNewGoal extends LitElement {
     this._draft = {
       name: "",
       mode: "target",
+      unit: "kg",
       startDate: todayInZone(hass?.config?.time_zone),
       startWeight: current === null ? "" : formatInput(hass, current),
       endDate: "",
-      value: "",
+      target: "",
+      rate: "",
+      rateFast: "",
       activate: true,
     };
     this._error = null;
@@ -184,11 +204,22 @@ export class WgNewGoal extends LitElement {
       return;
     }
     const t = translator(hass);
-    const value = parseDecimal(draft.value);
+    const byTarget = draft.mode !== "rate";
+    const byRate = draft.mode !== "target";
+    const byEnd = draft.mode !== "open_end";
+    const targetWeight = parseDecimal(draft.target);
+    const rate = parseDecimal(draft.rate);
+    const rateFast = draft.rateFast.trim() ? parseDecimal(draft.rateFast) : null;
     const startWeight = draft.startWeight.trim() ? parseDecimal(draft.startWeight) : null;
     // Only what the integration cannot say better itself: an empty or
     // unreadable number would otherwise arrive as a schema error in English.
-    if (!draft.endDate || value === null || (draft.startWeight.trim() && startWeight === null)) {
+    if (
+      (byEnd && !draft.endDate) ||
+      (byTarget && targetWeight === null) ||
+      (byRate && rate === null) ||
+      (draft.rateFast.trim() && rateFast === null) ||
+      (draft.startWeight.trim() && startWeight === null)
+    ) {
       this._error = t("goals.form.incomplete");
       return;
     }
@@ -196,10 +227,15 @@ export class WgNewGoal extends LitElement {
     const data: Record<string, unknown> = {
       name: draft.name,
       goal_mode: draft.mode,
-      end_date: draft.endDate,
       activate: draft.activate,
-      [draft.mode === "rate" ? "rate_per_week" : "target_weight"]: value,
     };
+    if (byEnd) data.end_date = draft.endDate;
+    if (byTarget) data.target_weight = targetWeight;
+    if (byRate) {
+      const key = draft.unit === "percent" ? "rate_percent_per_week" : "rate_per_week";
+      data[key] = rate;
+      if (rateFast !== null) data[`${key}_fast`] = rateFast;
+    }
     if (draft.startDate) data.start_date = draft.startDate;
     if (startWeight !== null) data.start_weight = startWeight;
 

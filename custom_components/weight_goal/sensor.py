@@ -29,6 +29,7 @@ from .const import (
     KEY_TARGET_WEIGHT_TODAY,
     KEY_WEIGHT_PROGRESS,
     KEY_TREND,
+    KEY_TREND_PERCENT,
     KEY_WEIGHT,
     STATUSES,
 )
@@ -55,6 +56,11 @@ def _weight_attributes(manager: WeightGoalManager) -> dict[str, Any]:
     return {"source": None if last is None else last.source}
 
 
+def _target_today_attributes(manager: WeightGoalManager) -> dict[str, Any]:
+    """The fast line of a range; the state is the slow one."""
+    return {"target_weight_today_fast": manager.target_weight_today_fast}
+
+
 def _status_attributes(manager: WeightGoalManager) -> dict[str, Any]:
     """Everything a dashboard needs that is not a value of its own.
 
@@ -63,13 +69,22 @@ def _status_attributes(manager: WeightGoalManager) -> dict[str, Any]:
     particular ``goal_mode`` tells a card which of target weight and rate per
     week is the authoritative input, so it can render the derived one read only
     instead of offering an edit that would be rejected.
+
+    ``rate`` and ``rate_fast`` are the weekly change in ``rate_unit`` at full
+    precision: a card draws the plan from them, and the number entities only
+    show two decimals.
     """
     goal = manager.active_goal
+    slow, fast = manager.rates(manager.rate_unit)
     return {
         "active_goal": None if goal is None else goal.title,
         "direction": manager.direction,
         "tolerance": manager.tolerance,
         "goal_mode": manager.goal_mode,
+        "rate_unit": manager.rate_unit,
+        "rate": slow,
+        "rate_fast": fast,
+        "has_range": manager.has_range,
         "min_weight": manager.min_weight,
         "max_weight": manager.max_weight,
         "trend_window_days": manager.trend_window_days,
@@ -95,6 +110,7 @@ SENSORS: tuple[WeightGoalSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfMass.KILOGRAMS,
         suggested_display_precision=2,
         value_fn=lambda manager: manager.target_weight_today,
+        attributes_fn=_target_today_attributes,
     ),
     WeightGoalSensorDescription(
         key=KEY_DEVIATION,
@@ -113,6 +129,16 @@ SENSORS: tuple[WeightGoalSensorDescription, ...] = (
         suggested_display_precision=2,
         icon="mdi:chart-line-variant",
         value_fn=lambda manager: manager.trend,
+        available_fn=lambda manager: manager.trend_window_days > 0,
+    ),
+    WeightGoalSensorDescription(
+        key=KEY_TREND_PERCENT,
+        translation_key=KEY_TREND_PERCENT,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=f"{PERCENTAGE}/w",
+        suggested_display_precision=2,
+        icon="mdi:percent-outline",
+        value_fn=lambda manager: manager.trend_percent,
         available_fn=lambda manager: manager.trend_window_days > 0,
     ),
     WeightGoalSensorDescription(

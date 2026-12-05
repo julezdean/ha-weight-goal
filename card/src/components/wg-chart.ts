@@ -4,8 +4,11 @@
  * Five layers, drawn back to front:
  *
  *   1. the goals that are not active, as thin lines over their own period
- *   2. the tolerance band around the plan, so "on track" is a visible zone
- *   3. the plan line, straight from start weight to target weight
+ *   2. the tolerance band around the plan, so "on track" is a visible zone;
+ *      with a range of the change it spans the whole funnel between the two
+ *      lines, widened by the tolerance on both sides
+ *   3. the plan line, or the slow and the fast line of a range; straight in
+ *      kilograms, bent in percent
  *   4. the projection, dashed, from the last reading to `projected_date`
  *   5. the measurements, with an optional moving average on top
  *
@@ -21,10 +24,17 @@ import { LitElement, css, html, nothing, svg, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { classMap } from "lit/directives/class-map.js";
 
-import { STATUS_COLOR } from "../const";
+import { STATUS_COLOR, statusColor } from "../const";
 import { formatDate, formatNumber } from "../lib/format";
 import { localize, translator } from "../localize";
-import { plannedWeight, type Goal } from "../lib/plan";
+import {
+  lineWeight,
+  offPlan,
+  planInstants,
+  plannedWeights,
+  type Goal,
+  type PlanLine,
+} from "../lib/plan";
 import {
   buildAreaPath,
   buildPath,
@@ -150,7 +160,7 @@ export class WgChart extends LitElement {
     if (configured !== "auto") {
       return configured;
     }
-    return STATUS_COLOR[this.model?.status ?? "no_goal"] ?? STATUS_COLOR.on_track;
+    return this.model ? statusColor(this.model, "on_track") : STATUS_COLOR.no_goal;
   }
 
   private _shown(key: keyof NonNullable<ChartOptions["show"]>, fallback: boolean): boolean {
@@ -306,7 +316,8 @@ export class WgChart extends LitElement {
       // whole goal range and flatten the readings into a straight line.
       const band = this._shown("band", true) ? model.tolerance : 0;
       for (const point of this._planPoints(model.goal, from, to)) {
-        values.push(point.v + band, point.v - band);
+        values.push(Math.max(point.slow, point.fast) + band);
+        values.push(Math.min(point.slow, point.fast) - band);
       }
     }
     if (!values.length) {
@@ -355,13 +366,24 @@ export class WgChart extends LitElement {
     x: (t: number) => number,
     y: (v: number) => number,
   ) {
-    if (!model.goal || !this._shown("band", true) || model.tolerance <= 0) {
+    if (
+      !model.goal ||
+      !this._shown("band", true) ||
+      (model.tolerance <= 0 && !model.goal.hasRange)
+    ) {
       return nothing;
     }
     const style = this._style("band");
+    const tolerance = Math.max(0, model.tolerance);
     const edges = this._planPoints(model.goal, from, to);
-    const upper = edges.map((p) => ({ x: x(p.t), y: y(p.v + model.tolerance) }));
-    const lower = edges.map((p) => ({ x: x(p.t), y: y(p.v - model.tolerance) }));
+    const upper = edges.map((p) => ({
+      x: x(p.t),
+      y: y(Math.max(p.slow, p.fast) + tolerance),
+    }));
+    const lower = edges.map((p) => ({
+      x: x(p.t),
+      y: y(Math.min(p.slow, p.fast) - tolerance),
+    }));
     const path = buildAreaPath(upper, lower);
     if (!path) {
       return nothing;
@@ -370,19 +392,18 @@ export class WgChart extends LitElement {
                      fill-opacity=${style.opacity} stroke="none"></path>`;
   }
 
-  /** The part of a plan that is on screen: its period cut to the window.
-   * Empty when the two do not overlap. */
+  /** The part of a plan that is on screen: its period cut to the window,
+   * with both lines at every point a straight segment cannot skip. Empty when
+   * the two do not overlap. */
   private _planPoints(
     goal: Goal,
     from: number,
     to: number,
-  ): Array<{ t: number; v: number }> {
-    const start = Math.max(from, goal.begin);
-    const end = Math.min(to, goal.finish);
-    if (end <= start) {
-      return [];
-    }
-    return [start, end].map((t) => ({ t, v: plannedWeight(goal, t) }));
+  ): Array<{ t: number; slow: number; fast: number }> {
+    return planInstants(goal, from, to).map((t) => {
+      const [slow, fast] = plannedWeights(goal, t);
+      return { t, slow, fast };
+    });
   }
 
   /**
@@ -409,7 +430,7 @@ export class WgChart extends LitElement {
       }
       const last = points[points.length - 1];
       const ends = last.t === goal.finish;
-      const xy = points.map((p) => ({ x: x(p.t), y: y(p.v) }));
+      const xy = points.map((p) => ({ x: x(p.t), y: y(p.slow) }));
       return svg`
         <path d=${buildPath(xy, "linear")} fill="none" stroke=${colour}
               stroke-width=${style.width} stroke-dasharray=${style.dash || nothing}
@@ -417,7 +438,7 @@ export class WgChart extends LitElement {
               data-goal=${summary.name}></path>
         ${
           ends
-            ? svg`<circle cx=${x(last.t)} cy=${y(last.v)} r="2.5" fill=${colour}
+            ? svg`<circle cx=${x(last.t)} cy=${y(last.slow)} r="2.5" fill=${colour}
                           fill-opacity=${style.opacity}></circle>`
             : nothing
         }
@@ -447,7 +468,7 @@ export class WgChart extends LitElement {
         return nothing;
       }
       const last = points[points.length - 1];
-      return svg`<text class="goal-label" x=${x(last.t) - 4} y=${y(last.v) - 6}
+      return svg`<text class="goal-label" x=${x(last.t) - 4} y=${y(last.slow) - 6}
                        text-anchor="end">${summary.name}</text>`;
     });
     return svg`<g>${labels}</g>`;
@@ -463,23 +484,36 @@ export class WgChart extends LitElement {
     if (!model.goal || !this._shown("plan", true)) {
       return nothing;
     }
+    const goal = model.goal;
     const style = this._style("plan");
-    const points = this._planPoints(model.goal, from, to).map((p) => ({
-      x: x(p.t),
-      y: y(p.v),
-    }));
-    if (points.length < 2) {
+    const colour = this._colour("plan");
+    const planPoints = this._planPoints(goal, from, to);
+    if (planPoints.length < 2) {
       return nothing;
     }
-    return svg`
-      <path d=${buildPath(points, "linear")} fill="none"
-            stroke=${this._colour("plan")} stroke-width=${style.width}
-            stroke-dasharray=${style.dash || nothing}
-            stroke-opacity=${style.opacity}
-            stroke-linecap="round"></path>
-      <circle cx=${x(model.goal.finish)} cy=${y(model.goal.targetWeight)}
-              r="3.5" fill=${this._colour("plan")}></circle>
-    `;
+    const lines: Array<{ line: PlanLine; key: "slow" | "fast" }> = goal.hasRange
+      ? [
+          { line: goal.slow, key: "slow" },
+          { line: goal.fast, key: "fast" },
+        ]
+      : [{ line: goal.slow, key: "slow" }];
+    const span = goal.finish - goal.begin;
+    return svg`${lines.map(({ line, key }) => {
+      const xy = planPoints.map((p) => ({ x: x(p.t), y: y(p[key]) }));
+      // The end of the line: where it arrives, which an open end's fast line
+      // does before the period is over.
+      const arrival = goal.begin + (Math.min(line.weeks, goal.weeks) / goal.weeks) * span;
+      const weight = lineWeight(line, goal.startWeight, line.weeks);
+      return svg`
+        <path d=${buildPath(xy, "linear")} fill="none"
+              stroke=${colour} stroke-width=${style.width}
+              stroke-dasharray=${style.dash || nothing}
+              stroke-opacity=${style.opacity}
+              stroke-linecap="round" data-line=${key}></path>
+        <circle cx=${x(arrival)} cy=${y(weight)}
+                r=${key === "slow" ? 3.5 : 2.5} fill=${colour}></circle>
+      `;
+    })}`;
   }
 
   private _renderProjection(
@@ -558,7 +592,7 @@ export class WgChart extends LitElement {
       .map((m) => {
         const outside =
           within(model.goal, m.t) &&
-          Math.abs(m.v - plannedWeight(model.goal, m.t)) > model.tolerance;
+          Math.abs(offPlan(model.goal, m.t, m.v)) > model.tolerance;
         return svg`<circle cx=${x(m.t)} cy=${y(m.v)} r=${style.point_size}
                            fill=${outside ? "var(--card-background-color, #fff)" : colour}
                            stroke=${colour} stroke-width="1.5"></circle>`;
@@ -624,10 +658,11 @@ export class WgChart extends LitElement {
       return nothing;
     }
     const point = points[this._hover];
-    const planned = within(model.goal, point.t)
-      ? plannedWeight(model.goal, point.t)
+    // Off the plan by as much as the deviation sensor would say: to the
+    // nearest line of a range, nothing between the two.
+    const delta = within(model.goal, point.t)
+      ? offPlan(model.goal, point.t, point.v)
       : null;
-    const delta = planned === null ? null : point.v - planned;
     return html`<div
       class=${classMap({ tooltip: true, right: this._hover > points.length / 2 })}
       role="status"

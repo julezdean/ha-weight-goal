@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Any
 
 from homeassistant.components.date import ENTITY_ID_FORMAT, DateEntity
 from homeassistant.core import HomeAssistant
@@ -74,11 +75,17 @@ class EndDate(WeightGoalDate):
 
     @property
     def native_value(self) -> date | None:
-        """Return the end date."""
+        """Return the end date; the latest one of a range."""
         return self._manager.end_date
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The earliest end of a range, in open end mode."""
+        fast = self._manager.end_date_fast
+        return {"end_date_fast": None if fast is None else fast.isoformat()}
+
     async def async_set_value(self, value: date) -> None:
-        """Store a new end date."""
+        """Store a new end date; refused in open end mode, which derives it."""
         await self._manager.async_set_goal(**{CONF_END_DATE: value.isoformat()})
 
 

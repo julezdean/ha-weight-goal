@@ -33,6 +33,9 @@ from .const import (
     CONF_GOAL_MODE,
     CONF_OVERDUE_DAYS,
     CONF_RATE_PER_WEEK,
+    CONF_RATE_PER_WEEK_FAST,
+    CONF_RATE_PERCENT_PER_WEEK,
+    CONF_RATE_PERCENT_PER_WEEK_FAST,
     CONF_START_DATE,
     CONF_SOURCE_ENTITY,
     CONF_START_WEIGHT,
@@ -41,8 +44,8 @@ from .const import (
     DEFAULT_MATCH_MINUTES,
     DOMAIN,
     GOAL_MODES,
-    MODE_RATE,
-    MODE_TARGET,
+    RATE_LIMIT_PERCENT,
+    RATE_LIMIT_PER_WEEK,
     SERVICE_CREATE_GOAL,
     SERVICE_DELETE_MEASUREMENT,
     SERVICE_GET_MEASUREMENTS,
@@ -74,11 +77,41 @@ RECORD_WEIGHT_SCHEMA = BASE_SCHEMA.extend(
     }
 )
 
+_KG_RATE = vol.All(
+    vol.Coerce(float), vol.Range(min=-RATE_LIMIT_PER_WEEK, max=RATE_LIMIT_PER_WEEK)
+)
+_PERCENT_RATE = vol.All(
+    vol.Coerce(float), vol.Range(min=-RATE_LIMIT_PERCENT, max=RATE_LIMIT_PERCENT)
+)
+
+#: The weekly change in either unit, with the optional other end of a range.
+#: Which unit is passed decides the unit of the goal.
+RATE_FIELDS = {
+    vol.Optional(CONF_RATE_PER_WEEK): _KG_RATE,
+    vol.Optional(CONF_RATE_PER_WEEK_FAST): _KG_RATE,
+    vol.Optional(CONF_RATE_PERCENT_PER_WEEK): _PERCENT_RATE,
+    vol.Optional(CONF_RATE_PERCENT_PER_WEEK_FAST): _PERCENT_RATE,
+}
+
+#: Every goal value an action may pass, in the order the goal dialog asks.
+GOAL_FIELDS = (
+    CONF_START_WEIGHT,
+    CONF_TARGET_WEIGHT,
+    CONF_RATE_PER_WEEK,
+    CONF_RATE_PER_WEEK_FAST,
+    CONF_RATE_PERCENT_PER_WEEK,
+    CONF_RATE_PERCENT_PER_WEEK_FAST,
+    CONF_START_DATE,
+    CONF_END_DATE,
+    CONF_TOLERANCE,
+    CONF_OVERDUE_DAYS,
+)
+
 SET_GOAL_SCHEMA = BASE_SCHEMA.extend(
     {
         vol.Optional(CONF_START_WEIGHT): vol.Coerce(float),
         vol.Optional(CONF_TARGET_WEIGHT): vol.Coerce(float),
-        vol.Optional(CONF_RATE_PER_WEEK): vol.Coerce(float),
+        **RATE_FIELDS,
         vol.Optional(CONF_START_DATE): cv.date,
         vol.Optional(CONF_END_DATE): cv.date,
         vol.Optional(CONF_TOLERANCE): vol.All(
@@ -96,9 +129,9 @@ CREATE_GOAL_SCHEMA = BASE_SCHEMA.extend(
         vol.Optional(CONF_GOAL_MODE): vol.In(GOAL_MODES),
         vol.Optional(CONF_START_WEIGHT): vol.Coerce(float),
         vol.Optional(CONF_TARGET_WEIGHT): vol.Coerce(float),
-        vol.Optional(CONF_RATE_PER_WEEK): vol.Coerce(float),
+        **RATE_FIELDS,
         vol.Optional(CONF_START_DATE): cv.date,
-        vol.Required(CONF_END_DATE): cv.date,
+        vol.Optional(CONF_END_DATE): cv.date,
         vol.Optional(CONF_TOLERANCE): vol.All(
             vol.Coerce(float), vol.Range(min=0, max=20)
         ),
@@ -178,51 +211,20 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_set_goal(call: ServiceCall) -> None:
         changes: dict[str, Any] = {
-            key: value
-            for key, value in call.data.items()
-            if key
-            in (
-                CONF_START_WEIGHT,
-                CONF_TARGET_WEIGHT,
-                CONF_RATE_PER_WEEK,
-                CONF_START_DATE,
-                CONF_END_DATE,
-                CONF_TOLERANCE,
-                CONF_OVERDUE_DAYS,
-            )
+            key: value for key, value in call.data.items() if key in GOAL_FIELDS
         }
         if not changes:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="nothing_to_change"
             )
+        # The manager refuses what the goal mode derives, and a change that
+        # cannot work, before anything is stored.
         for manager in _managers(hass, call):
-            if CONF_TARGET_WEIGHT in changes and manager.goal_mode != MODE_TARGET:
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="derived_value",
-                    translation_placeholders={"mode": manager.goal_mode},
-                )
-            if CONF_RATE_PER_WEEK in changes and manager.goal_mode != MODE_RATE:
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="derived_value",
-                    translation_placeholders={"mode": manager.goal_mode},
-                )
             await manager.async_set_goal(**changes)
 
     async def handle_create_goal(call: ServiceCall) -> ServiceResponse:
         goal = {
-            key: call.data.get(key)
-            for key in (
-                CONF_GOAL_MODE,
-                CONF_START_WEIGHT,
-                CONF_TARGET_WEIGHT,
-                CONF_RATE_PER_WEEK,
-                CONF_START_DATE,
-                CONF_END_DATE,
-                CONF_TOLERANCE,
-                CONF_OVERDUE_DAYS,
-            )
+            key: call.data.get(key) for key in (CONF_GOAL_MODE, *GOAL_FIELDS)
         }
         created: dict[str, str] = {}
         for manager in _managers(hass, call):

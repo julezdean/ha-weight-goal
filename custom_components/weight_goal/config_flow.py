@@ -41,6 +41,8 @@ from .const import (
     CONF_MIN_WEIGHT,
     CONF_OVERDUE_DAYS,
     CONF_RATE_PER_WEEK,
+    CONF_RATE_PER_WEEK_FAST,
+    CONF_RATE_UNIT,
     CONF_RECALCULATION_INTERVAL,
     CONF_SCRIPT_GOAL_ENDED,
     CONF_SCRIPT_GOAL_REACHED,
@@ -64,11 +66,24 @@ from .const import (
     DEFAULT_TREND_WINDOW_DAYS,
     DOMAIN,
     GOAL_MODES,
+    MODE_OPEN_END,
     MODE_RATE,
+    MODE_TARGET,
     RATE_LIMIT_PER_WEEK,
+    RATE_UNITS,
     SUBENTRY_GOAL,
 )
-from .helpers import goal_name_error, goal_weeks, normalise_goal, parse_date
+from .helpers import (
+    RATE_KEYS,
+    goal_error,
+    goal_name_error,
+    goal_plan,
+    goal_rate_unit,
+    goal_rates,
+    goal_weeks,
+    normalise_goal,
+    parse_date,
+)
 
 SCRIPT_OPTIONS = (
     CONF_SCRIPT_MEASUREMENT,
@@ -80,15 +95,14 @@ SCRIPT_OPTIONS = (
 
 
 def _number(minimum: float, maximum: float, step: float, unit: str | None = None):
-    return NumberSelector(
-        NumberSelectorConfig(
-            min=minimum,
-            max=maximum,
-            step=step,
-            mode=NumberSelectorMode.BOX,
-            unit_of_measurement=unit,
-        )
+    config = NumberSelectorConfig(
+        min=minimum, max=maximum, step=step, mode=NumberSelectorMode.BOX
     )
+    if unit is not None:
+        # The change per week has none of its own: its unit is a field of
+        # the form, next to it.
+        config["unit_of_measurement"] = unit
+    return NumberSelector(config)
 
 
 USER_SCHEMA = vol.Schema(
@@ -249,12 +263,26 @@ class WeightGoalOptionsFlow(OptionsFlow):
         return self.async_show_form(step_id="actions", data_schema=schema)
 
 
+def _form_field(key: str) -> str:
+    """The form field a goal key is asked for in; the change has one pair."""
+    for slow_key, fast_key in RATE_KEYS.values():
+        if key == slow_key:
+            return CONF_RATE_PER_WEEK
+        if key == fast_key:
+            return CONF_RATE_PER_WEEK_FAST
+    return key
+
+
 class GoalSubentryFlow(ConfigSubentryFlow):
     """Add a goal to a person, or change one.
 
-    Two steps, because the second one asks for either the target weight or the
-    rate per week, depending on what the first one chose; offering both and
-    ignoring one would be a form that lies about what it uses.
+    Two steps, because the second one asks for what the goal mode the first
+    one chose is planned by: two of target weight, change per week and end
+    date. Offering all three and ignoring one would be a form that lies about
+    what it uses.
+
+    The change is asked for in a pair of fields whatever its unit, with the
+    unit next to them; it is stored under the keys of that unit.
     """
 
     def __init__(self) -> None:
@@ -327,20 +355,27 @@ class GoalSubentryFlow(ConfigSubentryFlow):
     async def async_step_values(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Start, end, either the target weight or the weekly rate, and the
+        """The values the goal mode is planned by, its start, and the
         tolerance and overdue days of the goal."""
-        rate_mode = self._goal.get(CONF_GOAL_MODE) == MODE_RATE
+        mode = self._goal.get(CONF_GOAL_MODE, MODE_TARGET)
         errors: dict[str, str] = {}
         if user_input is not None:
-            goal = {**self._goal, **user_input}
-            goal.pop(CONF_RATE_PER_WEEK if not rate_mode else CONF_TARGET_WEIGHT, None)
-            if goal_weeks(
+            goal = self._from_form({**self._goal}, user_input, mode)
+            if mode != MODE_OPEN_END and goal_weeks(
                 parse_date(goal.get(CONF_START_DATE)),
                 parse_date(goal.get(CONF_END_DATE)),
             ) is None:
                 errors[CONF_END_DATE] = "invalid_dates"
             else:
-                return self._async_finish(normalise_goal(goal))
+                goal = normalise_goal(goal)
+                if error := goal_error(goal):
+                    errors[_form_field(error[0])] = error[1]
+                elif goal_plan(goal) is None:
+                    errors["base"] = "invalid_dates"
+                else:
+                    return self._async_finish(goal)
+            # Shown again with what was typed, not with what was stored.
+            self._goal = self._from_form({**self._goal}, user_input, mode)
 
         entry = self._get_entry()
         manager = getattr(entry, "runtime_data", None)
@@ -356,6 +391,9 @@ class GoalSubentryFlow(ConfigSubentryFlow):
             value = self._goal.get(key, fallback)
             return {} if value is None else {"suggested_value": value}
 
+        def shown(value: Any) -> dict[str, Any]:
+            return {} if value is None else {"suggested_value": value}
+
         fields: dict[Any, Any] = {
             vol.Required(
                 CONF_START_WEIGHT,
@@ -365,22 +403,43 @@ class GoalSubentryFlow(ConfigSubentryFlow):
                 CONF_START_DATE,
                 description=suggested(CONF_START_DATE, dt_util.now().date().isoformat()),
             ): DateSelector(),
-            vol.Required(
-                CONF_END_DATE, description=suggested(CONF_END_DATE)
-            ): DateSelector(),
         }
-        if rate_mode:
+        if mode != MODE_OPEN_END:
             fields[
-                vol.Required(
-                    CONF_RATE_PER_WEEK, description=suggested(CONF_RATE_PER_WEEK)
-                )
-            ] = _number(-RATE_LIMIT_PER_WEEK, RATE_LIMIT_PER_WEEK, 0.01, "kg/w")
-        else:
+                vol.Required(CONF_END_DATE, description=suggested(CONF_END_DATE))
+            ] = DateSelector()
+        if mode != MODE_RATE:
             fields[
                 vol.Required(
                     CONF_TARGET_WEIGHT, description=suggested(CONF_TARGET_WEIGHT)
                 )
             ] = _number(minimum, maximum, 0.1, "kg")
+        if mode != MODE_TARGET:
+            # A goal switched over from target mode starts from the change its
+            # target worked out to, in kg.
+            slow, fast = goal_rates(self._goal)
+            if slow is None and self._goal.get(CONF_RATE_PER_WEEK) is not None:
+                slow = float(self._goal[CONF_RATE_PER_WEEK])
+            fields[
+                vol.Required(
+                    CONF_RATE_UNIT, default=goal_rate_unit(self._goal)
+                )
+            ] = SelectSelector(
+                SelectSelectorConfig(
+                    options=list(RATE_UNITS),
+                    translation_key=CONF_RATE_UNIT,
+                    mode=SelectSelectorMode.LIST,
+                )
+            )
+            fields[vol.Required(CONF_RATE_PER_WEEK, description=shown(slow))] = (
+                _number(-RATE_LIMIT_PER_WEEK, RATE_LIMIT_PER_WEEK, 0.01)
+            )
+            fields[
+                vol.Optional(
+                    CONF_RATE_PER_WEEK_FAST,
+                    description=shown(None if fast == slow else fast),
+                )
+            ] = _number(-RATE_LIMIT_PER_WEEK, RATE_LIMIT_PER_WEEK, 0.01)
         fields[
             vol.Required(
                 CONF_TOLERANCE,
@@ -401,6 +460,29 @@ class GoalSubentryFlow(ConfigSubentryFlow):
         return self.async_show_form(
             step_id="values", data_schema=vol.Schema(fields), errors=errors
         )
+
+    @staticmethod
+    def _from_form(
+        goal: dict[str, Any], user_input: dict[str, Any], mode: str
+    ) -> dict[str, Any]:
+        """Merge the form into a goal, the change under the keys of its unit."""
+        values = dict(user_input)
+        slow = values.pop(CONF_RATE_PER_WEEK, None)
+        fast = values.pop(CONF_RATE_PER_WEEK_FAST, None)
+        goal.update(values)
+        for keys in RATE_KEYS.values():
+            for key in keys:
+                goal.pop(key, None)
+        if mode == MODE_TARGET:
+            return goal
+        slow_key, fast_key = RATE_KEYS[goal_rate_unit(goal)]
+        if slow is not None:
+            goal[slow_key] = slow
+        if fast is not None:
+            goal[fast_key] = fast
+        if mode == MODE_OPEN_END:
+            goal.pop(CONF_END_DATE, None)
+        return goal
 
     @callback
     def _async_finish(self, goal: dict[str, Any]) -> SubentryFlowResult:

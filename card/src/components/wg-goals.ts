@@ -83,7 +83,7 @@ export class WgGoals extends LitElement {
           <span class="nowrap">${this._period(goal)}</span>
           <span class="nowrap"
             >${formatNumber(hass, goal.startWeight, 1)} →
-            ${formatNumber(hass, goal.targetWeight, 1)} ${unit}</span
+            ${this._targets(goal)} ${unit}</span
           >
         </span>
         ${goal.active
@@ -95,12 +95,28 @@ export class WgGoals extends LitElement {
     </li>`;
   }
 
+  /** Where a range of the change arrives: two ends, otherwise one. */
+  private _targets(goal: GoalSummary): string {
+    const hass = this.hass;
+    const target = formatNumber(hass, goal.targetWeight, 1);
+    return goal.targetWeightFast === null
+      ? target
+      : `${target} … ${formatNumber(hass, goal.targetWeightFast, 1)}`;
+  }
+
+  /** The period; an open end with a range ends somewhere between two days.
+   * The ellipsis, as in the change badge, keeps that range apart from the
+   * dash of the period. */
   private _period(goal: GoalSummary): string {
     const hass = this.hass;
     const zone = hass?.config?.time_zone ?? "UTC";
     const day = (iso: string | null): string =>
       formatDate(hass, iso ? zonedMidnight(iso, zone) : null, true);
-    return `${day(goal.startDate)} – ${day(goal.endDate)}`;
+    const end =
+      goal.endDateFast === null
+        ? day(goal.endDate)
+        : `${day(goal.endDateFast)} … ${day(goal.endDate)}`;
+    return `${day(goal.startDate)} – ${end}`;
   }
 
   /** The outcome once the goal is over, or where it stands until then. */

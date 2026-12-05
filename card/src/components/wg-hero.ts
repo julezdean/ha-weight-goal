@@ -1,7 +1,7 @@
 import { LitElement, css, html, nothing, type TemplateResult } from "lit";
 import { customElement, property } from "lit/decorators.js";
 
-import { STATUS_COLOR } from "../const";
+import { statusColor } from "../const";
 import { formatNumber } from "../lib/format";
 import { translator } from "../localize";
 import { sharedStyles } from "../shared-styles";
@@ -24,7 +24,7 @@ export class WgHero extends LitElement {
       return nothing;
     }
     const t = translator(this.hass);
-    const colour = STATUS_COLOR[model.status] ?? STATUS_COLOR.no_goal;
+    const colour = statusColor(model);
     const value = html`
       <span class="number"
         >${formatNumber(this.hass, model.currentWeight, 1)}</span

@@ -11,12 +11,16 @@ import type { HomeAssistant } from "../types";
 /**
  * Editing the goal itself.
  *
- * Target weight and rate per week are two views of the same thing; the
- * integration decides which one is authoritative and derives the other. The
- * derived one is rendered read only and says so, using the `goal_mode`
- * attribute the status sensor exposes. On an older integration that attribute
- * is missing, in which case both stay editable and a rejected write is shown as
- * an error rather than guessed at.
+ * Of target weight, change per week and end date two are what the goal is
+ * planned by and the third is derived; the integration decides which, by the
+ * goal mode. The derived one is rendered read only and says so, using the
+ * `goal_mode` attribute the status sensor exposes. On an older integration
+ * that attribute is missing, in which case everything stays editable and a
+ * rejected write is shown as an error rather than guessed at.
+ *
+ * The change has a unit, kg or percent, with its own pair of entities each;
+ * only the pair of the goal's unit is shown. Its second field is the other
+ * end of an optional range: the same value as the first means no range.
  */
 @customElement("wg-goal-editor")
 export class WgGoalEditor extends LitElement {
@@ -35,6 +39,12 @@ export class WgGoalEditor extends LitElement {
     }
     const entities = model.context.entities;
     const mode = model.goalMode;
+    const percent = model.rateUnit === "percent";
+    const rateUnit = percent ? "%/w" : `${model.unit}/w`;
+    const rateEntity = percent ? entities.rate_percent_per_week : entities.rate_per_week;
+    const rateFastEntity = percent
+      ? entities.rate_percent_per_week_fast
+      : entities.rate_per_week_fast;
     const active = model.goals.find((goal) => goal.active);
     // Only an integration with a goal list can have none active; an older
     // one shows its single goal as before.
@@ -60,13 +70,11 @@ export class WgGoalEditor extends LitElement {
         <div class="grid">
           ${this._numberRow(entities.start_weight, model.unit, false)}
           ${this._numberRow(entities.target_weight, model.unit, mode === "rate")}
-          ${this._numberRow(
-            entities.rate_per_week,
-            `${model.unit}/w`,
-            mode === "target",
-          )}
-          ${this._dateRow(entities.start_date)}
-          ${this._dateRow(entities.end_date)}
+          ${mode === "target" ? nothing : this._unitRow(entities.rate_unit)}
+          ${this._numberRow(rateEntity, rateUnit, mode === "target")}
+          ${mode === "target" ? nothing : this._numberRow(rateFastEntity, rateUnit, false)}
+          ${this._dateRow(entities.start_date, false)}
+          ${this._dateRow(entities.end_date, mode === "open_end")}
           ${this._numberRow(entities.tolerance, model.unit, false)}
           ${this._numberRow(
             entities.overdue_days,
@@ -135,25 +143,70 @@ export class WgGoalEditor extends LitElement {
     </label>`;
   }
 
-  private _dateRow(entityId: string | undefined) {
+  private _dateRow(entityId: string | undefined, derived: boolean) {
     if (!entityId || !this.hass?.states[entityId]) {
       return nothing;
     }
     const state = this.hass.states[entityId];
     return html`<label class="field">
       <span class="muted"
-        >${entityLabel(this.hass, entityId, this.model?.context.name)}</span
+        >${entityLabel(this.hass, entityId, this.model?.context.name)}
+        ${derived
+          ? html`<span class="tag">${localize(this.hass, "goal.derived")}</span>`
+          : nothing}</span
       >
       <span class="input">
         <input
           type="date"
           .value=${state.state === "unknown" || state.state === "unavailable" ? "" : state.state}
-          ?disabled=${state.state === "unavailable"}
+          ?disabled=${derived || state.state === "unavailable"}
+          aria-describedby=${derived ? "derived" : nothing}
           @change=${(event: Event) =>
             this._setDate(entityId, (event.target as HTMLInputElement).value)}
         />
       </span>
     </label>`;
+  }
+
+  /** Kilograms or percent. Switching converts the values at the start weight
+   * in the integration, so the fields of the new unit are filled at once. */
+  private _unitRow(entityId: string | undefined) {
+    if (!entityId || !this.hass?.states[entityId]) {
+      return nothing;
+    }
+    const hass = this.hass;
+    const state = hass.states[entityId];
+    const current = state.state === "percent" ? "percent" : "kg";
+    return html`<label class="field">
+      <span class="muted">${entityLabel(hass, entityId, this.model?.context.name)}</span>
+      <span class="input">
+        <select
+          .value=${current}
+          ?disabled=${state.state === "unavailable"}
+          @change=${(event: Event) =>
+            this._setOption(entityId, (event.target as HTMLSelectElement).value)}
+        >
+          <option value="kg" ?selected=${current === "kg"}>
+            ${localize(hass, "goal.unit_kg", { unit: this.model?.unit ?? "kg" })}
+          </option>
+          <option value="percent" ?selected=${current === "percent"}>
+            ${localize(hass, "goal.unit_percent")}
+          </option>
+        </select>
+      </span>
+    </label>`;
+  }
+
+  private async _setOption(entityId: string, option: string): Promise<void> {
+    if (!this.hass) {
+      return;
+    }
+    try {
+      await this.hass.callService("select", "select_option", { option }, { entity_id: entityId });
+      this._error = null;
+    } catch (error) {
+      this._error = errorMessage(this.hass, error);
+    }
   }
 
   private async _setNumber(entityId: string, raw: string): Promise<void> {
@@ -233,9 +286,21 @@ export class WgGoalEditor extends LitElement {
         align-items: center;
         gap: 6px;
       }
-      .input input {
+      .input input,
+      .input select {
         width: 100%;
         min-width: 0;
+      }
+      select {
+        min-height: 44px;
+        box-sizing: border-box;
+        padding: 0 10px;
+        border: 1px solid var(--divider-color, #e0e0e0);
+        border-radius: 10px;
+        background: var(--card-background-color, #fff);
+        color: var(--primary-text-color, #212121);
+        font: inherit;
+        font-size: 14px;
       }
       .unit {
         font-size: 12px;
