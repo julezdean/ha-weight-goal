@@ -8,7 +8,7 @@
  * integration, so the card and the integration's dialog list the same days.
  */
 
-import { formatDate, formatNumber } from "./format";
+import { formatDate, formatNumber, localeOf } from "./format";
 import { fetchMeasurements } from "./measurements";
 import { dayInZone, zonedMidnight } from "./plan";
 import type { GoalModel } from "./goal";
@@ -66,7 +66,10 @@ export function readingLabel(
   unit: string,
 ): string {
   const zone = hass?.config?.time_zone ?? "UTC";
-  const day = formatDate(hass, zonedMidnight(reading.day, zone), true);
+  const day = localeOf(hass).toLowerCase().startsWith("de")
+    ? // As the integration's dialog lists it, `_reading_label` there.
+      reading.day.split("-").reverse().join(".")
+    : formatDate(hass, zonedMidnight(reading.day, zone), true);
   return `${day} · ${formatNumber(hass, reading.weight, 1)} ${unit}`;
 }
 

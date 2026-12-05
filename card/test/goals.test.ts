@@ -7,7 +7,7 @@ import "../src/components/wg-new-goal";
 import { errorMessage } from "../src/components/wg-actions";
 import { readGoal, readGoals } from "../src/lib/goal";
 import { clearMeasurementCache } from "../src/lib/measurements";
-import { startReadings } from "../src/lib/readings";
+import { readingLabel, startReadings } from "../src/lib/readings";
 import type { GoalContext, HomeAssistant } from "../src/types";
 
 const SELECT = "select.julien_active_goal";
@@ -207,6 +207,17 @@ describe("the goal editor without an active goal", () => {
     const el = await render("wg-goal-editor", { hass, model, open: true });
     expect(el.shadowRoot!.querySelector(".grid")).toBeNull();
     expect(el.shadowRoot!.textContent).toContain("No goal is active");
+  });
+});
+
+describe("the label of a reading", () => {
+  const reading = { day: "2026-12-05", weight: 72.514 };
+  const hassIn = (language: string) =>
+    ({ locale: { language }, config: { time_zone: "Europe/Berlin" } }) as unknown as HomeAssistant;
+
+  it("reads as in the integration's dialog", () => {
+    expect(readingLabel(hassIn("de"), reading, "kg")).toBe("05.12.2026 · 72,5 kg");
+    expect(readingLabel(hassIn("en"), reading, "kg")).toBe("Dec 5, 2026 · 72.5 kg");
   });
 });
 
