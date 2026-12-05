@@ -813,6 +813,19 @@ class WeightGoalManager:
         """Current status of the state machine."""
         return self._state.status
 
+    def start_readings(self) -> list[tuple[date, float]]:
+        """The readings a goal can start from: the first of each day.
+
+        Newest day first. A goal starts on a day, so only one weight per day
+        is offered, and the first one is the usual morning weight; offering
+        every reading would list days twice with nothing to tell them apart.
+        """
+        days: dict[date, float] = {}
+        for measurement in self._state.measurements:
+            day = measurement.timestamp.astimezone(self.zone).date()
+            days.setdefault(day, measurement.weight)
+        return sorted(days.items(), reverse=True)
+
     def _window(self, days: int) -> list[Measurement]:
         cutoff = dt_util.utcnow() - timedelta(days=days)
         return [m for m in self._state.measurements if m.timestamp >= cutoff]

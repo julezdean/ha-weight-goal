@@ -34,6 +34,11 @@ All notable changes to this project are documented here. The format follows
 - `weight_goal.create_goal` and `weight_goal.set_goal` take
   `rate_percent_per_week` and the `_fast` ends; `create_goal` takes
   `goal_mode: open_end`, where `end_date` is not needed.
+- The start of a goal is picked from the readings: a list of days with the
+  first weight of each, latest first, in **New goal**, in the goal editor of
+  the card and in the dialog on the integration page. A day sets start date
+  and start weight together, with the weight as measured. **Other start…**
+  asks for both, as before, and without readings only that is asked.
 
 ### Changed
 

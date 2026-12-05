@@ -99,8 +99,8 @@ it.
 | Name | Shown in the goal list and in `select.<name>_active_goal`, so it has to differ from the other goals of the person. `none` is taken. |
 | Define the goal by | Target weight and end date, change per week and end date, or target weight and change per week (an open end). The two you pick are the values you set; the third is calculated. Each goal has its own. |
 | Make it the active goal | On by default. Switch it off to record a goal from the past, or one you plan for later. |
-| Start weight, start and end date | Today and the latest weight are suggested, nothing more. The end day counts towards the goal in full. |
-| Target weight, end date | Whichever the goal is defined by. |
+| Start | A day from the list of readings, latest first, which sets start date and start weight together: the first reading of that day, at its full precision. **Other start…** asks for both instead, for a goal planned ahead, one without readings yet or a start that is no reading; it suggests today and the latest weight. Without any readings only the two fields are asked. The goal editor in the card offers the same list for the active goal; the action takes `start_date` and `start_weight`. |
+| Target weight, end date | Whichever the goal is defined by. The end day counts towards the goal in full. |
 | Unit of the change | Kilograms or percent of the weight per week. Not asked when the goal is defined by target weight and end date; that change is always in kilograms. |
 | Change per week, range up to | The change per week, and optionally the other end of a range. Negative loses, positive gains. Leave **Range up to** empty for a single value. For an open end only the size counts: the target weight says which way it goes, so 0.5 to 1 is fine for losing. |
 | On track tolerance | How far you may deviate from the plan before the status changes, 0.5 kg unless the active goal has another. A goal that ends at most this far from its target counts as reached. |
@@ -751,7 +751,7 @@ means the internal history is empty, which happens on a fresh install. Run
 `weight_goal.import_history` to fill it.
 
 **The plan line is missing.** The goal is incomplete. Open the goal section and
-set the start weight, the target weight and both dates.
+pick the start, then set the target weight and the end date.
 
 **The target weight cannot be edited in the card.** The goal is defined by
 change per week, so the target is derived. Edit the rate instead, or switch the

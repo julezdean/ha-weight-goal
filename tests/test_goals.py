@@ -45,7 +45,7 @@ from custom_components.weight_goal.const import (
     SUBENTRY_GOAL,
 )
 
-from .conftest import GOAL_ID, goal_data, make_entry
+from .conftest import GOAL_ID, goal_data, make_entry, through_start
 
 #: 1 March 2026, 12:00. The default goal "Spring" runs from 1 March to 9 May.
 START = datetime(2026, 3, 1, 12, 0, tzinfo=dt_util.UTC)
@@ -85,6 +85,7 @@ async def _add_goal(
         result["flow_id"],
         {CONF_NAME: name, CONF_GOAL_MODE: mode, CONF_ACTIVATE: activate},
     )
+    result, values = await through_start(hass, result, values)
     if result["type"] is not FlowResultType.FORM or result["step_id"] != "values":
         return result
     result = await hass.config_entries.subentries.async_configure(
@@ -341,15 +342,19 @@ async def test_reconfigure_changes_name_and_values(
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_NAME: "Spring", CONF_GOAL_MODE: MODE_RATE}
     )
-    assert result["step_id"] == "values"
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
+    result, values = await through_start(
+        hass,
+        result,
         {
             CONF_START_WEIGHT: 80.0,
             CONF_RATE_PER_WEEK: -0.25,
             CONF_START_DATE: "2026-03-01",
             CONF_END_DATE: "2026-05-09",
         },
+    )
+    assert result["step_id"] == "values"
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], values
     )
     await hass.async_block_till_done()
 

@@ -94,11 +94,24 @@
             "goal_mode": "Zwei von Zielgewicht, Änderung pro Woche und Enddatum stellst du ein; der dritte Wert wird daraus berechnet."
           }
         },
+        "start": {
+          "title": "Start",
+          "description": "Die Messung, mit der das Ziel beginnt: Ihr Tag wird zum Startdatum, ihr Gewicht zum Startgewicht. Je Tag steht die erste Messung da.",
+          "data": {
+            "start": "Start"
+          }
+        },
+        "start_custom": {
+          "title": "Start",
+          "description": "Für ein Ziel, das an einem Tag ohne Messung beginnt, etwa eines, das erst später anfängt.",
+          "data": {
+            "start_weight": "Startgewicht",
+            "start_date": "Startdatum"
+          }
+        },
         "values": {
           "title": "Ziel",
           "data": {
-            "start_weight": "Startgewicht",
-            "start_date": "Startdatum",
             "end_date": "Enddatum",
             "target_weight": "Zielgewicht",
             "rate_unit": "Einheit der Änderung",
@@ -143,6 +156,11 @@
       "options": {
         "kg": "kg pro Woche",
         "percent": "% des Gewichts pro Woche"
+      }
+    },
+    "start": {
+      "options": {
+        "custom": "Eigener Wert…"
       }
     }
   },

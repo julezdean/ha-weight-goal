@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import voluptuous as vol
@@ -263,6 +264,41 @@ class WeightGoalOptionsFlow(OptionsFlow):
         return self.async_show_form(step_id="actions", data_schema=schema)
 
 
+#: The field of the start step, and its option for typing the start instead.
+START = "start"
+START_CUSTOM = "custom"
+
+_MONTHS_EN = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
+
+
+def _reading_label(day: date, weight: float, language: str) -> str:
+    """A reading as the start step lists it: its day and its weight.
+
+    The options of a select carry finished labels, and a flow only knows the
+    instance's language, not the user's, so this is that language's form for
+    the two languages the integration speaks and ISO for any other.
+    """
+    if language.startswith("de"):
+        weight_text = f"{weight:.1f}".replace(".", ",")
+        return f"{day.day:02d}.{day.month:02d}.{day.year} · {weight_text} kg"
+    if language.startswith("en"):
+        return f"{_MONTHS_EN[day.month - 1]} {day.day}, {day.year} · {weight:.1f} kg"
+    return f"{day.isoformat()} · {weight:.1f} kg"
+
+
 def _form_field(key: str) -> str:
     """The form field a goal key is asked for in; the change has one pair."""
     for slow_key, fast_key in RATE_KEYS.values():
@@ -276,10 +312,14 @@ def _form_field(key: str) -> str:
 class GoalSubentryFlow(ConfigSubentryFlow):
     """Add a goal to a person, or change one.
 
-    Two steps, because the second one asks for what the goal mode the first
-    one chose is planned by: two of target weight, change per week and end
-    date. Offering all three and ignoring one would be a form that lies about
-    what it uses.
+    The values come last, because they are what the goal mode the first step
+    chose is planned by: two of target weight, change per week and end date.
+    Offering all three and ignoring one would be a form that lies about what
+    it uses.
+
+    The start in between is picked from the readings, one per day, since a
+    reading already is a day and a weight. Typing them is the way out for a
+    goal that starts on a day without one, which a planned goal always does.
 
     The change is asked for in a pair of fields whatever its unit, with the
     unit next to them; it is stored under the keys of that unit.
@@ -319,7 +359,7 @@ class GoalSubentryFlow(ConfigSubentryFlow):
                 self._name = name
                 self._goal[CONF_GOAL_MODE] = user_input[CONF_GOAL_MODE]
                 self._activate = user_input.get(CONF_ACTIVATE, False)
-                return await self.async_step_values()
+                return await self.async_step_start()
 
         fields: dict[Any, Any] = {
             vol.Required(CONF_NAME, default=self._name): TextSelector(),
@@ -352,11 +392,101 @@ class GoalSubentryFlow(ConfigSubentryFlow):
             ),
         )
 
+    def _manager(self) -> Any:
+        return getattr(self._get_entry(), "runtime_data", None)
+
+    async def async_step_start(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Where the goal starts: one of the readings, or typed in."""
+        manager = self._manager()
+        readings = [] if manager is None else manager.start_readings()
+        if not readings:
+            return await self.async_step_start_custom()
+        if user_input is not None:
+            chosen = user_input[START]
+            for day, weight in readings:
+                if day.isoformat() == chosen:
+                    self._goal[CONF_START_DATE] = chosen
+                    self._goal[CONF_START_WEIGHT] = weight
+                    return await self.async_step_values()
+            return await self.async_step_start_custom()
+
+        language = self.hass.config.language or "en"
+        options: list[dict[str, str]] = [
+            {"value": day.isoformat(), "label": _reading_label(day, weight, language)}
+            for day, weight in readings
+        ]
+        # The label comes from the translations; this one is only the fallback.
+        options.append({"value": START_CUSTOM, "label": START_CUSTOM})
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    START, default=self._start_choice(readings)
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=options,
+                        translation_key=START,
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(step_id="start", data_schema=schema)
+
+    def _start_choice(self, readings: list[tuple[date, float]]) -> str:
+        """The option shown first: the reading the goal starts from.
+
+        A new goal starts from the latest reading. A goal being changed keeps
+        its start, which is a reading only if day and weight both match one;
+        otherwise it was typed, and typing it again is where it is shown.
+        """
+        start_date = self._goal.get(CONF_START_DATE)
+        start_weight = self._goal.get(CONF_START_WEIGHT)
+        if start_date is None or start_weight is None:
+            return readings[0][0].isoformat()
+        for day, weight in readings:
+            if (
+                day.isoformat() == str(start_date)
+                and abs(weight - float(start_weight)) < 1e-6
+            ):
+                return day.isoformat()
+        return START_CUSTOM
+
+    async def async_step_start_custom(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Start date and start weight, typed in."""
+        if user_input is not None:
+            self._goal[CONF_START_DATE] = user_input[CONF_START_DATE]
+            self._goal[CONF_START_WEIGHT] = user_input[CONF_START_WEIGHT]
+            return await self.async_step_values()
+
+        entry = self._get_entry()
+        manager = self._manager()
+        current = None if manager is None else manager.current_weight
+        minimum = float(entry.options.get(CONF_MIN_WEIGHT, DEFAULT_MIN_WEIGHT))
+        maximum = float(entry.options.get(CONF_MAX_WEIGHT, DEFAULT_MAX_WEIGHT))
+        weight = self._goal.get(CONF_START_WEIGHT, current)
+        day = self._goal.get(CONF_START_DATE, dt_util.now().date().isoformat())
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_START_WEIGHT,
+                    description={} if weight is None else {"suggested_value": weight},
+                ): _number(minimum, maximum, 0.1, "kg"),
+                vol.Required(
+                    CONF_START_DATE, description={"suggested_value": day}
+                ): DateSelector(),
+            }
+        )
+        return self.async_show_form(step_id="start_custom", data_schema=schema)
+
     async def async_step_values(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """The values the goal mode is planned by, its start, and the
-        tolerance and overdue days of the goal."""
+        """The values the goal mode is planned by, and the tolerance and
+        overdue days of the goal. The start is set by the steps before."""
         mode = self._goal.get(CONF_GOAL_MODE, MODE_TARGET)
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -378,8 +508,7 @@ class GoalSubentryFlow(ConfigSubentryFlow):
             self._goal = self._from_form({**self._goal}, user_input, mode)
 
         entry = self._get_entry()
-        manager = getattr(entry, "runtime_data", None)
-        current = None if manager is None else manager.current_weight
+        manager = self._manager()
         # A new goal starts from the settings of the active one, the way it
         # starts from the latest weight; there is no second place to set them.
         active = None if manager is None else manager.active_goal
@@ -394,16 +523,7 @@ class GoalSubentryFlow(ConfigSubentryFlow):
         def shown(value: Any) -> dict[str, Any]:
             return {} if value is None else {"suggested_value": value}
 
-        fields: dict[Any, Any] = {
-            vol.Required(
-                CONF_START_WEIGHT,
-                description=suggested(CONF_START_WEIGHT, current),
-            ): _number(minimum, maximum, 0.1, "kg"),
-            vol.Required(
-                CONF_START_DATE,
-                description=suggested(CONF_START_DATE, dt_util.now().date().isoformat()),
-            ): DateSelector(),
-        }
+        fields: dict[Any, Any] = {}
         if mode != MODE_OPEN_END:
             fields[
                 vol.Required(CONF_END_DATE, description=suggested(CONF_END_DATE))

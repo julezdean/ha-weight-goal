@@ -94,11 +94,24 @@
             "goal_mode": "Two of target weight, change per week and end date are what you set; the third is calculated from them."
           }
         },
+        "start": {
+          "title": "Start",
+          "description": "The reading the goal starts from: its day becomes the start date, its weight the start weight. Each day lists its first reading.",
+          "data": {
+            "start": "Start"
+          }
+        },
+        "start_custom": {
+          "title": "Start",
+          "description": "For a goal that starts on a day without a reading, such as one planned for later.",
+          "data": {
+            "start_weight": "Start weight",
+            "start_date": "Start date"
+          }
+        },
         "values": {
           "title": "Goal",
           "data": {
-            "start_weight": "Start weight",
-            "start_date": "Start date",
             "end_date": "End date",
             "target_weight": "Target weight",
             "rate_unit": "Unit of the change",
@@ -143,6 +156,11 @@
       "options": {
         "kg": "kg per week",
         "percent": "% of the weight per week"
+      }
+    },
+    "start": {
+      "options": {
+        "custom": "Other start…"
       }
     }
   },

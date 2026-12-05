@@ -6,6 +6,8 @@ import "../src/components/wg-goals";
 import "../src/components/wg-new-goal";
 import { errorMessage } from "../src/components/wg-actions";
 import { readGoal, readGoals } from "../src/lib/goal";
+import { clearMeasurementCache } from "../src/lib/measurements";
+import { startReadings } from "../src/lib/readings";
 import type { GoalContext, HomeAssistant } from "../src/types";
 
 const SELECT = "select.julien_active_goal";
@@ -74,6 +76,52 @@ const CONTEXT: GoalContext = {
 
 afterEach(() => {
   document.body.innerHTML = "";
+  clearMeasurementCache();
+});
+
+/** Lets the readings arrive and the element render them. */
+async function settle(el: HTMLElement) {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
+}
+
+/** A `callService` that answers `get_measurements` with these readings. */
+function answering(readings: Array<[string, number]>) {
+  return vi.fn(async (_domain: string, service: string) =>
+    service === "get_measurements"
+      ? {
+          response: {
+            entries: {
+              "sensor.julien_status": {
+                measurements: readings.map(([timestamp, weight]) => ({ timestamp, weight })),
+              },
+            },
+          },
+        }
+      : {},
+  );
+}
+
+const READINGS: Array<[string, number]> = [
+  ["2026-12-03T06:10:00Z", 73.1],
+  ["2026-12-04T06:05:00Z", 72.9],
+  ["2026-12-04T18:30:00Z", 73.6],
+  ["2026-12-05T06:00:00Z", 72.514],
+];
+
+describe("the readings a goal can start from", () => {
+  it("are the first of each day in the instance's zone, newest first", () => {
+    const measurements = [
+      // 23:30 UTC is already the next day in Berlin.
+      { t: Date.parse("2026-12-03T23:30:00Z"), v: 73.0 },
+      { t: Date.parse("2026-12-04T18:30:00Z"), v: 73.6 },
+      { t: Date.parse("2026-12-05T06:00:00Z"), v: 72.5 },
+    ];
+    expect(startReadings(measurements, "Europe/Berlin")).toEqual([
+      { day: "2026-12-05", weight: 72.5 },
+      { day: "2026-12-04", weight: 73.0 },
+    ]);
+  });
 });
 
 async function render<T extends HTMLElement>(tag: string, props: object): Promise<T> {
@@ -169,13 +217,45 @@ describe("adding a goal from the card", () => {
     const el = await render<HTMLElement>("wg-new-goal", { hass, model });
     const root = el.shadowRoot!;
     (root.querySelector("button.open") as HTMLButtonElement).click();
-    await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
+    await settle(el);
     return { hass, root, el };
   }
 
-  async function type(el: HTMLElement, field: HTMLInputElement, value: string) {
-    field.value = value;
-    field.dispatchEvent(new Event("input"));
+  async function openFormWith(readings: Array<[string, number]>) {
+    const hass = buildHass(GOALS);
+    hass.callService = answering(readings) as unknown as HomeAssistant["callService"];
+    const model = { ...readGoal(hass, CONTEXT), currentWeight: 72.5 };
+    const el = await render<HTMLElement>("wg-new-goal", { hass, model });
+    const root = el.shadowRoot!;
+    (root.querySelector("button.open") as HTMLButtonElement).click();
+    await settle(el);
+    return { hass, root, el };
+  }
+
+  /** The field of the form by its name. */
+  function field<T extends Element = HTMLInputElement>(root: ShadowRoot, name: string): T {
+    const found = root.querySelector(`[name="${name}"]`);
+    if (!found) throw new Error(`no field ${name}`);
+    return found as T;
+  }
+
+  /** What the form sent to create_goal, if it sent anything. */
+  function created(hass: HomeAssistant): Record<string, unknown> | undefined {
+    const calls = (hass.callService as ReturnType<typeof vi.fn>).mock.calls;
+    return calls.find((args) => args[1] === "create_goal")?.[2];
+  }
+
+  async function type(el: HTMLElement, name: string, value: string) {
+    const input = field(el.shadowRoot!, name);
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+    await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
+  }
+
+  async function pick(el: HTMLElement, name: string, value: string) {
+    const select = field<HTMLSelectElement>(el.shadowRoot!, name);
+    select.value = value;
+    select.dispatchEvent(new Event("change"));
     await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
   }
 
@@ -185,17 +265,50 @@ describe("adding a goal from the card", () => {
     await Promise.resolve();
   }
 
-  it("suggests today and the latest weight, but sends what is typed", async () => {
-    const { hass, root, el } = await openForm();
-    const inputs = [...root.querySelectorAll("input")] as HTMLInputElement[];
-    const [name, startDate, startWeight, endDate, value] = inputs;
-    expect(startWeight.value).toBe("78.4");
-    expect(startDate.value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  it("offers the readings as the start, the latest picked", async () => {
+    const { root } = await openFormWith(READINGS);
+    const select = field<HTMLSelectElement>(root, "start");
+    const options = [...select.options].map((option) => option.value);
+    expect(options).toEqual(["2026-12-05", "2026-12-04", "2026-12-03", "custom"]);
+    expect(select.value).toBe("2026-12-05");
+    expect(select.options[1].textContent!.trim()).toBe("Dec 4, 2026 · 72.9 kg");
+    // Picked from a reading, so there is nothing to type.
+    expect(root.querySelector('[name="startDate"]')).toBeNull();
+    expect(root.querySelector('[name="startWeight"]')).toBeNull();
+  });
 
-    await type(el, name, "Summer");
-    await type(el, startDate, "2026-11-01");
-    await type(el, endDate, "2027-01-31");
-    await type(el, value, "75,5");
+  it("sends the day and the weight of the picked reading as measured", async () => {
+    const { hass, root, el } = await openFormWith(READINGS);
+    await pick(el, "start", "2026-12-04");
+    await type(el, "name", "Winter");
+    await type(el, "endDate", "2027-03-31");
+    await type(el, "target", "70");
+    await submit(el, root);
+    expect(created(hass)).toMatchObject({ start_date: "2026-12-04", start_weight: 72.9 });
+  });
+
+  it("types the start for other start", async () => {
+    const { hass, root, el } = await openFormWith(READINGS);
+    await pick(el, "start", "custom");
+    await type(el, "name", "Later");
+    await type(el, "startDate", "2027-01-10");
+    await type(el, "startWeight", "71");
+    await type(el, "endDate", "2027-03-31");
+    await type(el, "target", "68");
+    await submit(el, root);
+    expect(created(hass)).toMatchObject({ start_date: "2027-01-10", start_weight: 71 });
+  });
+
+  it("asks for the start without readings, suggesting today and the latest weight", async () => {
+    const { hass, root, el } = await openForm();
+    expect(root.querySelector('[name="start"]')).toBeNull();
+    expect(field(root, "startWeight").value).toBe("78.4");
+    expect(field(root, "startDate").value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    await type(el, "name", "Summer");
+    await type(el, "startDate", "2026-11-01");
+    await type(el, "endDate", "2027-01-31");
+    await type(el, "target", "75,5");
     await submit(el, root);
 
     expect(hass.callService).toHaveBeenCalledWith(
@@ -218,18 +331,14 @@ describe("adding a goal from the card", () => {
 
   it("sends the rate when the goal is defined by it", async () => {
     const { hass, root, el } = await openForm();
-    const select = root.querySelector("select")!;
-    select.value = "rate";
-    select.dispatchEvent(new Event("change"));
-    await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
-    const inputs = [...root.querySelectorAll("input")] as HTMLInputElement[];
-    await type(el, inputs[0], "Steady");
-    await type(el, inputs[3], "2027-01-31");
-    await type(el, inputs[4], "-0.25");
-    (root.querySelector("input[type=checkbox]") as HTMLInputElement).click();
+    await pick(el, "mode", "rate");
+    await type(el, "name", "Steady");
+    await type(el, "endDate", "2027-01-31");
+    await type(el, "rate", "-0.25");
+    field(root, "activate").click();
     await submit(el, root);
 
-    const data = (hass.callService as ReturnType<typeof vi.fn>).mock.calls[0][2];
+    const data = created(hass)!;
     expect(data.rate_per_week).toBe(-0.25);
     expect(data.target_weight).toBeUndefined();
     expect(data.goal_mode).toBe("rate");
@@ -239,30 +348,21 @@ describe("adding a goal from the card", () => {
   it("asks for the missing numbers instead of sending them", async () => {
     const { hass, root, el } = await openForm();
     await submit(el, root);
-    expect(hass.callService).not.toHaveBeenCalled();
+    expect(created(hass)).toBeUndefined();
     expect(root.querySelector(".error")!.textContent).toContain("Fill in every field");
   });
 
-  async function pick(el: HTMLElement, select: HTMLSelectElement, value: string) {
-    select.value = value;
-    select.dispatchEvent(new Event("change"));
-    await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
-  }
-
   it("sends a range in percent under the percent keys", async () => {
     const { hass, root, el } = await openForm();
-    await pick(el, root.querySelector("select")!, "rate");
-    const selects = [...root.querySelectorAll("select")] as HTMLSelectElement[];
-    await pick(el, selects[1], "percent");
-    const inputs = [...root.querySelectorAll("input")] as HTMLInputElement[];
-    const [name, , , endDate, rate, rateFast] = inputs;
-    await type(el, name, "Cut");
-    await type(el, endDate, "2027-01-31");
-    await type(el, rate, "-0,5");
-    await type(el, rateFast, "-1");
+    await pick(el, "mode", "rate");
+    await pick(el, "unit", "percent");
+    await type(el, "name", "Cut");
+    await type(el, "endDate", "2027-01-31");
+    await type(el, "rate", "-0,5");
+    await type(el, "rateFast", "-1");
     await submit(el, root);
 
-    const data = (hass.callService as ReturnType<typeof vi.fn>).mock.calls[0][2];
+    const data = created(hass)!;
     expect(data.rate_percent_per_week).toBe(-0.5);
     expect(data.rate_percent_per_week_fast).toBe(-1);
     expect(data.rate_per_week).toBeUndefined();
@@ -271,16 +371,14 @@ describe("adding a goal from the card", () => {
 
   it("asks an open end for target and change, and no end date", async () => {
     const { hass, root, el } = await openForm();
-    await pick(el, root.querySelector("select")!, "open_end");
-    expect(root.querySelectorAll("input[type=date]").length).toBe(1);
-    const inputs = [...root.querySelectorAll("input")] as HTMLInputElement[];
-    const [name, , , target, rate] = inputs;
-    await type(el, name, "Steady");
-    await type(el, target, "74");
-    await type(el, rate, "-0.5");
+    await pick(el, "mode", "open_end");
+    expect(root.querySelector('[name="endDate"]')).toBeNull();
+    await type(el, "name", "Steady");
+    await type(el, "target", "74");
+    await type(el, "rate", "-0.5");
     await submit(el, root);
 
-    const data = (hass.callService as ReturnType<typeof vi.fn>).mock.calls[0][2];
+    const data = created(hass)!;
     expect(data.goal_mode).toBe("open_end");
     expect(data.target_weight).toBe(74);
     expect(data.rate_per_week).toBe(-0.5);
@@ -293,10 +391,9 @@ describe("adding a goal from the card", () => {
     (hass.callService as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
       new Error("Another goal already has this name."),
     );
-    const inputs = [...root.querySelectorAll("input")] as HTMLInputElement[];
-    await type(el, inputs[0], "Spring");
-    await type(el, inputs[3], "2027-01-31");
-    await type(el, inputs[4], "75");
+    await type(el, "name", "Spring");
+    await type(el, "endDate", "2027-01-31");
+    await type(el, "target", "75");
     await submit(el, root);
     await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
     expect(root.querySelector(".error")!.textContent).toContain("already has this name");
@@ -320,10 +417,9 @@ describe("adding a goal from the card", () => {
         : "",
     );
     (hass as { loadBackendTranslation?: unknown }).loadBackendTranslation = load;
-    const inputs = [...root.querySelectorAll("input")] as HTMLInputElement[];
-    await type(el, inputs[0], "Spring");
-    await type(el, inputs[3], "2027-01-31");
-    await type(el, inputs[4], "75");
+    await type(el, "name", "Spring");
+    await type(el, "endDate", "2027-01-31");
+    await type(el, "target", "75");
     await submit(el, root);
     await new Promise((resolve) => setTimeout(resolve, 0));
     await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
@@ -530,6 +626,70 @@ describe("the goal editor of a goal planned by its change", () => {
       { option: "kg" },
       { entity_id: "select.julien_rate_unit" },
     );
+  });
+
+  /** The option the editor marks as picked. happy-dom gets `select.value`
+   * wrong when the options arrive after the value: it reports the second
+   * option, where a browser takes the one marked `selected`. */
+  function chosen(root: ShadowRoot): string | undefined {
+    const options = root.querySelectorAll('select[name="start"] option[selected]');
+    expect(options.length).toBe(1);
+    return (options[0] as HTMLOptionElement).value;
+  }
+
+  function hassStarting(weight: string, day: string): HomeAssistant {
+    const hass = hassWith("target", "kg");
+    hass.callService = answering(READINGS) as unknown as HomeAssistant["callService"];
+    Object.assign(hass.states, {
+      "number.julien_start_weight": state("number.julien_start_weight", weight),
+      "date.julien_start_date": state("date.julien_start_date", day),
+    });
+    return hass;
+  }
+
+  const STARTING = {
+    ...ENTITIES,
+    start_weight: "number.julien_start_weight",
+    start_date: "date.julien_start_date",
+  };
+
+  it("shows a start that is a reading as that reading", async () => {
+    const hass = hassStarting("72.9", "2026-12-04");
+    const model = readGoal(hass, { ...CONTEXT, entities: STARTING });
+    const el = await render<HTMLElement>("wg-goal-editor", { hass, model, open: true });
+    await settle(el);
+    const root = el.shadowRoot!;
+    expect(chosen(root)).toBe("2026-12-04");
+    // Nothing to type while a reading is the start.
+    expect(root.querySelector("input[type=date]:not([disabled])")).not.toBeNull();
+    expect(root.querySelectorAll("input[type=date]").length).toBe(1);
+  });
+
+  it("sets day and weight of a picked reading in one call", async () => {
+    const hass = hassStarting("72.9", "2026-12-04");
+    const model = readGoal(hass, { ...CONTEXT, entities: STARTING });
+    const el = await render<HTMLElement>("wg-goal-editor", { hass, model, open: true });
+    await settle(el);
+    const select = el.shadowRoot!.querySelector('select[name="start"]') as HTMLSelectElement;
+    select.value = "2026-12-05";
+    select.dispatchEvent(new Event("change"));
+    expect(hass.callService).toHaveBeenCalledWith(
+      "weight_goal",
+      "set_goal",
+      { start_date: "2026-12-05", start_weight: 72.514 },
+      { entity_id: "sensor.julien_status" },
+    );
+  });
+
+  it("shows a typed start as other start, with its fields", async () => {
+    const hass = hassStarting("74", "2026-11-20");
+    const model = readGoal(hass, { ...CONTEXT, entities: STARTING });
+    const el = await render<HTMLElement>("wg-goal-editor", { hass, model, open: true });
+    await settle(el);
+    const root = el.shadowRoot!;
+    expect(chosen(root)).toBe("custom");
+    const dates = [...root.querySelectorAll("input[type=date]")] as HTMLInputElement[];
+    expect(dates.map((input) => input.value)).toEqual(["2026-11-20", "2026-05-09"]);
   });
 
   it("marks the end date of an open end as calculated", async () => {

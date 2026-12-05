@@ -78,6 +78,8 @@ export const de: Record<TranslationKey, string> = {
   "goals.form.mode_rate": "Änderung pro Woche und Enddatum",
   "goals.form.mode_open_end": "Zielgewicht und Änderung pro Woche",
   "goals.form.unit": "Einheit der Änderung",
+  "goals.form.start": "Start",
+  "goals.form.start_custom": "Eigener Wert…",
   "goals.form.start_date": "Startdatum",
   "goals.form.start_weight": "Startgewicht in {unit}",
   "goals.form.end_date": "Enddatum",

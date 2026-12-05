@@ -77,6 +77,8 @@ export const en = {
   "goals.form.mode_rate": "Change per week and end date",
   "goals.form.mode_open_end": "Target weight and change per week",
   "goals.form.unit": "Unit of the change",
+  "goals.form.start": "Start",
+  "goals.form.start_custom": "Other start…",
   "goals.form.start_date": "Start date",
   "goals.form.start_weight": "Start weight in {unit}",
   "goals.form.end_date": "End date",

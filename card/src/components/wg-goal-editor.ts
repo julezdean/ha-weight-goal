@@ -1,7 +1,22 @@
-import { LitElement, css, html, nothing, type TemplateResult } from "lit";
+import {
+  LitElement,
+  css,
+  html,
+  nothing,
+  type PropertyValues,
+  type TemplateResult,
+} from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
+import { DOMAIN } from "../const";
 import { attributeOf, formatInput, parseDecimal } from "../lib/format";
+import {
+  START_CUSTOM,
+  loadStartReadings,
+  matchingReading,
+  readingLabel,
+  type StartReading,
+} from "../lib/readings";
 import { entityLabel, localize } from "../localize";
 import { sharedStyles } from "../shared-styles";
 import { errorMessage } from "./wg-actions";
@@ -21,6 +36,12 @@ import type { HomeAssistant } from "../types";
  * The change has a unit, kg or percent, with its own pair of entities each;
  * only the pair of the goal's unit is shown. Its second field is the other
  * end of an optional range: the same value as the first means no range.
+ *
+ * The start is picked from the readings, as in the form for a new goal, and
+ * changes day and weight in one `set_goal`: two writes would leave the goal
+ * for a moment with the new day and the old weight, and its status would
+ * follow that. A start that is no reading shows as "other start", with the
+ * two fields it was typed in.
  */
 @customElement("wg-goal-editor")
 export class WgGoalEditor extends LitElement {
@@ -31,6 +52,38 @@ export class WgGoalEditor extends LitElement {
   @property({ type: Boolean }) public open = false;
 
   @state() private _error: string | null = null;
+
+  @state() private _readings: StartReading[] = [];
+
+  /** "Other start" picked, though the start is one of the readings. */
+  @state() private _customStart = false;
+
+  private _readingsStamp: string | null = null;
+
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    const model = this.model;
+    // Only on an integration with goal modes: an older one has no start that
+    // set_goal changes in one go along with the rest.
+    if (!this.hass || !model?.context.target || model.goalMode === null) {
+      return;
+    }
+    if (model.stamp !== this._readingsStamp) {
+      this._readingsStamp = model.stamp;
+      void this._loadReadings(this.hass, model);
+    }
+  }
+
+  private async _loadReadings(hass: HomeAssistant, model: GoalModel): Promise<void> {
+    try {
+      const readings = await loadStartReadings(hass, model);
+      if (this._readingsStamp === model.stamp) {
+        this._readings = readings;
+      }
+    } catch {
+      // The two fields stay, as they were before there was a list.
+    }
+  }
 
   protected override render(): TemplateResult | typeof nothing {
     const model = this.model;
@@ -68,12 +121,11 @@ export class WgGoalEditor extends LitElement {
           ${active ? html`<span class="muted">${active.name}</span>` : nothing}
         </summary>
         <div class="grid">
-          ${this._numberRow(entities.start_weight, model.unit, false)}
+          ${this._startRows()}
           ${this._numberRow(entities.target_weight, model.unit, mode === "rate")}
           ${mode === "target" ? nothing : this._unitRow(entities.rate_unit)}
           ${this._numberRow(rateEntity, rateUnit, mode === "target")}
           ${mode === "target" ? nothing : this._numberRow(rateFastEntity, rateUnit, false)}
-          ${this._dateRow(entities.start_date, false)}
           ${this._dateRow(entities.end_date, mode === "open_end")}
           ${this._numberRow(entities.tolerance, model.unit, false)}
           ${this._numberRow(
@@ -166,6 +218,74 @@ export class WgGoalEditor extends LitElement {
         />
       </span>
     </label>`;
+  }
+
+  /** The start: a reading to pick, and the two fields when it is typed. */
+  private _startRows(): TemplateResult | typeof nothing {
+    const hass = this.hass;
+    const model = this.model;
+    if (!hass || !model) {
+      return nothing;
+    }
+    const entities = model.context.entities;
+    const typed = html`${this._numberRow(entities.start_weight, model.unit, false)}
+    ${this._dateRow(entities.start_date, false)}`;
+    if (this._readings.length === 0 || !model.context.target) {
+      return typed;
+    }
+    const match = matchingReading(this._readings, model.startDate, model.startWeight);
+    const selected = match && !this._customStart ? match.day : START_CUSTOM;
+    const unavailable = entities.start_weight
+      ? hass.states[entities.start_weight]?.state === "unavailable"
+      : true;
+    return html`<label class="field">
+        <span class="muted">${localize(hass, "goals.form.start")}</span>
+        <span class="input">
+          <select
+            name="start"
+            .value=${selected}
+            ?disabled=${unavailable}
+            @change=${(event: Event) =>
+              this._pickStart((event.target as HTMLSelectElement).value)}
+          >
+            ${this._readings.map(
+              (reading) =>
+                html`<option value=${reading.day} ?selected=${selected === reading.day}>
+                  ${readingLabel(hass, reading, model.unit)}
+                </option>`,
+            )}
+            <option value=${START_CUSTOM} ?selected=${selected === START_CUSTOM}>
+              ${localize(hass, "goals.form.start_custom")}
+            </option>
+          </select>
+        </span>
+      </label>
+      ${selected === START_CUSTOM ? typed : nothing}`;
+  }
+
+  private async _pickStart(value: string): Promise<void> {
+    const hass = this.hass;
+    const target = this.model?.context.target;
+    if (value === START_CUSTOM) {
+      this._customStart = true;
+      return;
+    }
+    const reading = this._readings.find((candidate) => candidate.day === value);
+    if (!hass || !target || !reading) {
+      return;
+    }
+    this._customStart = false;
+    try {
+      await hass.callService(
+        DOMAIN,
+        "set_goal",
+        { start_date: reading.day, start_weight: reading.weight },
+        { entity_id: target },
+      );
+      this._error = null;
+    } catch (error) {
+      this._error = await errorMessage(hass, error);
+    }
   }
 
   /** Kilograms or percent. Switching converts the values at the start weight

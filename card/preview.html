@@ -1417,6 +1417,17 @@
       }
 
       /** Home Assistant rejects with an Error carrying a translated message. */
+      /** Until the readings to start from are in the select of `host`: they
+       * arrive one service call after the form or editor opens. */
+      async function startsListed(host, tries = 40) {
+        for (let i = 0; i < tries; i++) {
+          await host.updateComplete;
+          const select = host.shadowRoot.querySelector('select[name="start"]');
+          if (select && !select.disabled && select.options.length > 1) return;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+      }
+
       function serviceError(text) {
         return Object.assign(new Error(text), { code: "unknown_error" });
       }
@@ -1479,6 +1490,17 @@
           recompute(goal);
         } else if (domain === "button" && service === "press") {
           press(goal, id);
+        } else if (domain === "weight_goal" && service === "set_goal") {
+          // Like async_set_goal: everything given changes at once. Only the
+          // start is sent by the card; the weight is kept as given, as the
+          // number entity does not round it either.
+          if (data.start_weight !== undefined) {
+            setState(entityId(goal.slug, "start_weight"), Number(data.start_weight));
+          }
+          if (data.start_date !== undefined) {
+            setState(entityId(goal.slug, "start_date"), String(data.start_date));
+          }
+          recompute(goal);
         } else if (domain === "weight_goal" && service === "create_goal") {
           createGoal(goal, data);
           recompute(goal);
@@ -2362,7 +2384,7 @@
         },
         {
           id: "new-goal-form",
-          note: "New goal pressed · today and the latest weight suggested",
+          note: "New goal pressed · the latest reading picked as the start",
           config: {
             type: CARD,
             entity: "sensor.jo_status",
@@ -2376,8 +2398,9 @@
           drive: async (card) => {
             const goals = card.shadowRoot.querySelector("wg-goals").shadowRoot;
             goals.querySelector("details").open = true;
-            goals.querySelector("wg-new-goal").shadowRoot.querySelector("button.open").click();
-            await new Promise((resolve) => setTimeout(resolve, 50));
+            const form = goals.querySelector("wg-new-goal");
+            form.shadowRoot.querySelector("button.open").click();
+            await startsListed(form);
           },
         },
         {
@@ -2398,15 +2421,15 @@
             goals.querySelector("details").open = true;
             const form = goals.querySelector("wg-new-goal");
             form.shadowRoot.querySelector("button.open").click();
-            await form.updateComplete;
-            const pick = async (index, value) => {
-              const select = form.shadowRoot.querySelectorAll("select")[index];
+            await startsListed(form);
+            const pick = async (name, value) => {
+              const select = form.shadowRoot.querySelector(`select[name="${name}"]`);
               select.value = value;
               select.dispatchEvent(new Event("change"));
               await form.updateComplete;
             };
-            await pick(0, "open_end");
-            await pick(1, "percent");
+            await pick("mode", "open_end");
+            await pick("unit", "percent");
           },
         },
         {

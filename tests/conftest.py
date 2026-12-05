@@ -116,3 +116,27 @@ def mock_entry(hass: HomeAssistant) -> MockConfigEntry:
 def source_entry(hass: HomeAssistant) -> MockConfigEntry:
     """A config entry that reads from a source sensor."""
     return make_entry(hass, **{CONF_SOURCE_ENTITY: "sensor.scale"})
+
+
+async def through_start(hass: HomeAssistant, result: dict, values: dict) -> tuple:
+    """Take a goal flow past its start steps, typing the start in.
+
+    The start of ``values`` goes to the step that asks for it, picking
+    "custom" first where the readings are offered. Returns the flow result
+    the values step answered with, or the one that ended the flow before it,
+    and what is left of ``values`` for that step.
+    """
+    from custom_components.weight_goal.config_flow import START, START_CUSTOM
+
+    rest = dict(values)
+    start = {
+        key: rest.pop(key)
+        for key in (CONF_START_WEIGHT, CONF_START_DATE)
+        if key in rest
+    }
+    flows = hass.config_entries.subentries
+    if result.get("step_id") == "start":
+        result = await flows.async_configure(result["flow_id"], {START: START_CUSTOM})
+    if result.get("step_id") == "start_custom":
+        result = await flows.async_configure(result["flow_id"], start)
+    return result, rest

@@ -60,7 +60,7 @@ from custom_components.weight_goal.helpers import (
     weeks_to_reach,
 )
 
-from .conftest import TODAY, goal_data, make_entry
+from .conftest import TODAY, goal_data, make_entry, through_start
 
 #: 1 March 2026, 00:00 UTC: the first moment of every goal here, so elapsed
 #: weeks are whole numbers on the days the tests move to.
@@ -731,6 +731,7 @@ async def _flow(hass: HomeAssistant, entry: MockConfigEntry, mode: str, values: 
         result["flow_id"],
         {CONF_NAME: "New", CONF_GOAL_MODE: mode, CONF_ACTIVATE: True},
     )
+    result, values = await through_start(hass, result, values)
     assert result["step_id"] == "values"
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], values

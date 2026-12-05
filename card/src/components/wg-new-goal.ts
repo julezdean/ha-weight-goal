@@ -4,6 +4,12 @@ import { customElement, property, state } from "lit/decorators.js";
 import { DOMAIN } from "../const";
 import { formatInput, parseDecimal } from "../lib/format";
 import { todayInZone } from "../lib/plan";
+import {
+  START_CUSTOM,
+  loadStartReadings,
+  readingLabel,
+  type StartReading,
+} from "../lib/readings";
 import { translator } from "../localize";
 import { sharedStyles } from "../shared-styles";
 import { errorMessage } from "./wg-actions";
@@ -14,6 +20,8 @@ interface Draft {
   name: string;
   mode: "target" | "rate" | "open_end";
   unit: "kg" | "percent";
+  /** The day of the reading the goal starts from, or `custom` to type it. */
+  start: string;
   startDate: string;
   startWeight: string;
   endDate: string;
@@ -32,9 +40,10 @@ interface Draft {
  * for themselves. This form sends `weight_goal.create_goal`, so the checks and
  * their messages are the integration's, not a second copy kept in the card.
  *
- * Start date and start weight are only suggested: today and the latest
- * reading are the usual answer, not the only one, which is why there is no
- * "new goal from today" that would fix them.
+ * The start is picked from the readings, the latest one first: a reading
+ * already is a day and a weight. "Other start" types them instead, for a goal
+ * that starts on a day without a reading, and is all there is before the
+ * first one.
  *
  * The fields follow the goal mode: two of target weight, change per week and
  * end date, the same two the integration's dialog asks for.
@@ -50,6 +59,9 @@ export class WgNewGoal extends LitElement {
   @state() private _error: string | null = null;
 
   @state() private _busy = false;
+
+  /** `null` while loading. */
+  @state() private _readings: StartReading[] | null = null;
 
   protected override render(): TemplateResult | typeof nothing {
     const hass = this.hass;
@@ -75,6 +87,7 @@ export class WgNewGoal extends LitElement {
       <span class="muted">${label}</span>
       <input
         type="text"
+        name=${key}
         inputmode=${signed ? "text" : "decimal"}
         autocomplete="off"
         .value=${draft[key] as string}
@@ -85,6 +98,7 @@ export class WgNewGoal extends LitElement {
       <span class="muted">${label}</span>
       <input
         type="date"
+        name=${key}
         class=${hass.themes?.darkMode ? "dark" : ""}
         .value=${draft[key]}
         @input=${(e: Event) => this._set(key, (e.target as HTMLInputElement).value)}
@@ -96,6 +110,7 @@ export class WgNewGoal extends LitElement {
           <span class="muted">${t("goals.form.name")}</span>
           <input
             type="text"
+            name="name"
             autocomplete="off"
             .value=${draft.name}
             @input=${(e: Event) => this._set("name", (e.target as HTMLInputElement).value)}
@@ -104,6 +119,7 @@ export class WgNewGoal extends LitElement {
         <label class="field wide">
           <span class="muted">${t("goals.form.mode")}</span>
           <select
+            name="mode"
             .value=${draft.mode}
             @change=${(e: Event) =>
               this._set("mode", (e.target as HTMLSelectElement).value as Draft["mode"])}
@@ -119,14 +135,18 @@ export class WgNewGoal extends LitElement {
             </option>
           </select>
         </label>
-        ${date("startDate", t("goals.form.start_date"))}
-        ${text("startWeight", t("goals.form.start_weight", { unit }))}
+        ${this._startField(draft)}
+        ${draft.start === START_CUSTOM
+          ? html`${date("startDate", t("goals.form.start_date"))}
+            ${text("startWeight", t("goals.form.start_weight", { unit }))}`
+          : nothing}
         ${byEnd ? date("endDate", t("goals.form.end_date")) : nothing}
         ${byTarget ? text("target", t("goals.form.target_weight", { unit })) : nothing}
         ${byRate
           ? html`<label class="field wide">
                 <span class="muted">${t("goals.form.unit")}</span>
                 <select
+                  name="unit"
                   .value=${draft.unit}
                   @change=${(e: Event) =>
                     this._set("unit", (e.target as HTMLSelectElement).value as Draft["unit"])}
@@ -145,6 +165,7 @@ export class WgNewGoal extends LitElement {
         <label class="check wide">
           <input
             type="checkbox"
+            name="activate"
             .checked=${draft.activate}
             @change=${(e: Event) => this._set("activate", (e.target as HTMLInputElement).checked)}
           />
@@ -166,13 +187,65 @@ export class WgNewGoal extends LitElement {
     `;
   }
 
+  /** The start, picked from the readings; absent when there are none. */
+  private _startField(draft: Draft): TemplateResult | typeof nothing {
+    const hass = this.hass;
+    const readings = this._readings;
+    if (readings !== null && readings.length === 0) {
+      return nothing;
+    }
+    const t = translator(hass);
+    const unit = this.model?.unit ?? "kg";
+    return html`<label class="field wide">
+      <span class="muted">${t("goals.form.start")}</span>
+      <select
+        name="start"
+        .value=${draft.start}
+        ?disabled=${readings === null}
+        @change=${(e: Event) => this._set("start", (e.target as HTMLSelectElement).value)}
+      >
+        ${(readings ?? []).map(
+          (reading) =>
+            html`<option value=${reading.day} ?selected=${draft.start === reading.day}>
+              ${readingLabel(hass, reading, unit)}
+            </option>`,
+        )}
+        <option value=${START_CUSTOM} ?selected=${draft.start === START_CUSTOM}>
+          ${t("goals.form.start_custom")}
+        </option>
+      </select>
+    </label>`;
+  }
+
+  private async _loadReadings(): Promise<void> {
+    const hass = this.hass;
+    const model = this.model;
+    if (!hass || !model) {
+      return;
+    }
+    let readings: StartReading[] = [];
+    try {
+      readings = await loadStartReadings(hass, model);
+    } catch {
+      // Without the list the start is typed, as before there were readings.
+    }
+    this._readings = readings;
+    const draft = this._draft;
+    if (draft && draft.start === "") {
+      this._draft = { ...draft, start: readings[0]?.day ?? START_CUSTOM };
+    }
+  }
+
   private _open = (): void => {
     const hass = this.hass;
     const current = this.model?.currentWeight ?? null;
+    this._readings = null;
+    void this._loadReadings();
     this._draft = {
       name: "",
       mode: "target",
       unit: "kg",
+      start: "",
       startDate: todayInZone(hass?.config?.time_zone),
       startWeight: current === null ? "" : formatInput(hass, current),
       endDate: "",
@@ -218,7 +291,7 @@ export class WgNewGoal extends LitElement {
       (byTarget && targetWeight === null) ||
       (byRate && rate === null) ||
       (draft.rateFast.trim() && rateFast === null) ||
-      (draft.startWeight.trim() && startWeight === null)
+      (draft.start === START_CUSTOM && draft.startWeight.trim() && startWeight === null)
     ) {
       this._error = t("goals.form.incomplete");
       return;
@@ -236,8 +309,14 @@ export class WgNewGoal extends LitElement {
       data[key] = rate;
       if (rateFast !== null) data[`${key}_fast`] = rateFast;
     }
-    if (draft.startDate) data.start_date = draft.startDate;
-    if (startWeight !== null) data.start_weight = startWeight;
+    const reading = this._readings?.find((candidate) => candidate.day === draft.start);
+    if (reading) {
+      data.start_date = reading.day;
+      data.start_weight = reading.weight;
+    } else {
+      if (draft.startDate) data.start_date = draft.startDate;
+      if (startWeight !== null) data.start_weight = startWeight;
+    }
 
     this._busy = true;
     try {

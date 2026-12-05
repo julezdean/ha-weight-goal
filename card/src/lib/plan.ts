@@ -79,12 +79,17 @@ export function zonedMidnight(isoDate: string, timeZone: string): number | null 
  * travelling -- exactly the person most likely to be catching up on readings.
  */
 export function todayInZone(timeZone?: string): string {
+  return dayInZone(Date.now(), timeZone);
+}
+
+/** The day an instant falls on in `timeZone`, as `YYYY-MM-DD`. */
+export function dayInZone(instant: number, timeZone?: string): string {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).formatToParts(new Date());
+  }).formatToParts(new Date(instant));
   const field = (type: string): string =>
     parts.find((part) => part.type === type)?.value ?? "";
   return `${field("year")}-${field("month")}-${field("day")}`;
