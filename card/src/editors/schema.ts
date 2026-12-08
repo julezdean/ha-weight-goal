@@ -183,7 +183,12 @@ export function actionsSchema(): FormSchema[] {
   ];
 }
 
-export function chartSchema(t: T): FormSchema[] {
+export interface ChartSchemaOptions {
+  /** Whether `range` is set to its own ends, which then get two fields. */
+  customRange: boolean;
+}
+
+export function chartSchema(t: T, options: ChartSchemaOptions): FormSchema[] {
   return [
     {
       name: "",
@@ -206,13 +211,13 @@ export function chartSchema(t: T): FormSchema[] {
           selector: {
             select: {
               mode: "dropdown",
-              custom_value: true,
               options: [
                 { value: "goal", label: t("editor.range_goal") },
                 { value: "30", label: t("editor.range_30") },
                 { value: "90", label: t("editor.range_90") },
                 { value: "365", label: t("editor.range_365") },
                 { value: "all", label: t("editor.range_all") },
+                { value: "custom", label: t("editor.range_custom") },
               ],
             },
           },
@@ -256,6 +261,18 @@ export function chartSchema(t: T): FormSchema[] {
         },
       ],
     },
+    ...(options.customRange
+      ? [
+          {
+            name: "",
+            type: "grid",
+            schema: [
+              { name: "range_from", selector: { text: {} } },
+              { name: "range_to", selector: { text: {} } },
+            ],
+          },
+        ]
+      : []),
     {
       name: "y_axis",
       type: "expandable",
@@ -327,6 +344,8 @@ const LABEL_KEYS: Record<string, TranslationKey> = {
   badges: "editor.badges",
   source: "editor.source",
   range: "editor.range",
+  range_from: "editor.range_from",
+  range_to: "editor.range_to",
   line: "editor.line",
   average: "editor.average",
   height: "editor.height",
@@ -364,6 +383,8 @@ const HELPER_KEYS: Record<string, TranslationKey> = {
   source: "editor.source_help",
   average: "editor.average_help",
   range: "editor.range_help",
+  range_from: "editor.range_bound_help",
+  range_to: "editor.range_bound_help",
   mode: "editor.mode_help",
   include_goal: "editor.include_goal_help",
   min: "editor.axis_bound_help",

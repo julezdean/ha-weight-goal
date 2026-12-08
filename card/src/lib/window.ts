@@ -8,6 +8,7 @@
 
 import type { ChartRange, Measurement } from "../types";
 import type { Goal } from "./plan";
+import { isCustomRange, resolveRange, type RangeIssue } from "./range";
 
 const DAY_MS = 86_400_000;
 
@@ -20,6 +21,8 @@ const MIN_BUFFER_DAYS = 7;
 export interface TimeWindow {
   from: number;
   to: number;
+  /** Set when the window is not quite what the range asked for. */
+  issue?: RangeIssue;
 }
 
 /**
@@ -37,6 +40,17 @@ export function chartWindow(
   now: number,
 ): TimeWindow {
   const chosen = range ?? "goal";
+
+  if (isCustomRange(chosen)) {
+    // Shown as written, into the future too: right of today there are no
+    // readings, but the plan and the projection are what a `+10d` is for.
+    // A range the card cannot use shows the goal instead, and says so.
+    const resolved = resolveRange(chosen, goal, now);
+    if ("field" in resolved) {
+      return { ...chartWindow("goal", goal, points, now), issue: resolved.issue };
+    }
+    return resolved;
+  }
 
   if (chosen === "goal" && goal) {
     const last = points[points.length - 1]?.t ?? now;
@@ -60,6 +74,7 @@ export function chartWindow(
  * needs a full average window of readings from before it. Loading just the
  * goal period would leave the average wrong exactly where the chart begins,
  * which is why the buffer grows with `average` instead of staying at a week.
+ * The same holds for a number of days and for a range with its own ends.
  */
 export function fetchDays(
   range: ChartRange | undefined,
@@ -68,8 +83,17 @@ export function fetchDays(
   now: number,
 ): number {
   const chosen = range ?? "goal";
+  const buffer = Math.max(MIN_BUFFER_DAYS, Math.ceil(average ?? 0));
+  if (isCustomRange(chosen)) {
+    const resolved = resolveRange(chosen, goal, now);
+    if (!("field" in resolved)) {
+      const days = Math.ceil((now - resolved.from) / DAY_MS);
+      return Math.min(MAX_FETCH_DAYS, Math.max(0, days) + buffer);
+    }
+    return fetchDays("goal", average, goal, now);
+  }
   if (typeof chosen === "number") {
-    return Math.ceil(chosen) + 1;
+    return Math.min(MAX_FETCH_DAYS, Math.ceil(chosen) + buffer);
   }
   if (chosen === "all") {
     // Everything means everything, not everything since the active goal:
@@ -79,7 +103,6 @@ export function fetchDays(
   if (!goal) {
     return 365;
   }
-  const buffer = Math.max(MIN_BUFFER_DAYS, Math.ceil(average ?? 0));
   const days = Math.ceil((now - goal.begin) / DAY_MS) + buffer;
   return days > 0 ? Math.min(MAX_FETCH_DAYS, Math.max(30, days)) : 365;
 }

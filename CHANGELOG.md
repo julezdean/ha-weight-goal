@@ -39,6 +39,13 @@ All notable changes to this project are documented here. The format follows
   the card and in the dialog on the integration page. A day sets start date
   and start weight together, with the weight as measured. **Other start…**
   asks for both, as before, and without readings only that is asked.
+- The chart's time range takes its own ends, such as `-30d` to `+10d` or
+  `start-7d` to `end`: `range: {from, to}` in YAML, **Custom** with **From**
+  and **Until** in the card editor. An end is `now`, `start` or `end` of the
+  active goal, or a date, with an optional offset in days, weeks, months or
+  years; an end in the future shows the plan and the projection ahead. Without
+  an active goal `start` and `end` count from now, and a range the card cannot
+  use shows the default view; both say so below the chart.
 
 ### Changed
 
@@ -56,6 +63,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A chart range given in days loads the days the moving average needs before
+  its left edge, as the goal range already did. With `range: 30` and a 7 day
+  average its first days were averaged over fewer readings than the rest.
 - The card shows weights in kilograms only. A weight sensor set to pounds in
   its entity settings put pounds next to kilograms in the card: the current
   weight, the planned weight and the history in pounds, the start and target

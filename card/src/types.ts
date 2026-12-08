@@ -6,6 +6,8 @@
  * very large package in for a handful of shapes.
  */
 
+import type { CustomRange } from "./lib/range";
+
 export interface HassEntityState {
   entity_id: string;
   state: string;
@@ -171,7 +173,11 @@ export interface Measurement {
 
 export type LineShape = "linear" | "smooth" | "step";
 
-export type ChartRange = "goal" | number | "all";
+/**
+ * `goal`, a number of trailing days, `all`, or the two ends of the window,
+ * such as `{ from: "-30d", to: "+10d" }`; see `lib/range.ts`.
+ */
+export type ChartRange = "goal" | number | "all" | CustomRange;
 
 export interface SeriesStyle {
   /** Any CSS colour, a `var(--…)` reference, or `auto` for the status colour. */

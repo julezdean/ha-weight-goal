@@ -45,7 +45,7 @@ import {
   type Point,
   type Scale,
 } from "../lib/series";
-import { chartWindow } from "../lib/window";
+import { chartWindow, type TimeWindow } from "../lib/window";
 import type { GoalModel } from "../lib/goal";
 import type {
   ChartOptions,
@@ -169,7 +169,7 @@ export class WgChart extends LitElement {
   }
 
   /** The time window the x axis covers. */
-  private _window(points: Measurement[]): { from: number; to: number } {
+  private _window(points: Measurement[]): TimeWindow {
     return chartWindow(this.options.range, this.model?.goal, points, Date.now());
   }
 
@@ -199,7 +199,7 @@ export class WgChart extends LitElement {
       );
     }
 
-    const { from, to } = this._window(all);
+    const { from, to, issue } = this._window(all);
     const points = all.filter((m) => m.t >= from && m.t <= to);
     const average = this.options.average ?? 0;
     // Averaged from the full series so the line does not restart at the window
@@ -283,6 +283,9 @@ export class WgChart extends LitElement {
           </tbody>
         </table>
       </div>
+      ${issue
+        ? html`<div class="note">${localize(this.hass, `chart.range_${issue}`)}</div>`
+        : nothing}
     `;
   }
 
@@ -814,6 +817,12 @@ export class WgChart extends LitElement {
     }
     .tooltip span {
       color: var(--secondary-text-color, #727272);
+    }
+    .note {
+      margin-top: 4px;
+      color: var(--secondary-text-color, #727272);
+      font-size: 12px;
+      line-height: 1.35;
     }
     .sr-only {
       position: absolute;

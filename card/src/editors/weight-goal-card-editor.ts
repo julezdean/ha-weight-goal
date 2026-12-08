@@ -4,7 +4,9 @@ import { customElement, property, state } from "lit/decorators.js";
 import { CARD_TYPE } from "../const";
 import { DEFAULT_BADGES } from "../lib/badges";
 import { discover } from "../lib/discovery";
+import { rangeErrors, isCustomRange } from "../lib/range";
 import { localize, translator } from "../localize";
+import { rangeFromForm, rangeToForm, type RangeForm } from "./range-form";
 import {
   actionsSchema,
   anchorSchema,
@@ -55,7 +57,7 @@ export class WeightGoalCardEditor extends LitElement {
         name: "",
         type: "expandable",
         title: t("editor.chart"),
-        schema: chartSchema(t),
+        schema: chartSchema(t, { customRange: this._form().range === "custom" }),
       },
       {
         name: "",
@@ -93,15 +95,33 @@ export class WeightGoalCardEditor extends LitElement {
         .computeLabel=${(schema: { name: string; title?: string }) =>
           computeLabel(this.hass, schema)}
         .computeHelper=${(schema: { name: string }) =>
-          computeHelper(this.hass, schema)}
+          this._rangeError(schema.name) ?? computeHelper(this.hass, schema)}
         @value-changed=${this._changed}
       ></ha-form>
     `;
   }
 
+  private _form(): RangeForm {
+    return rangeToForm(this._config?.range);
+  }
+
+  /**
+   * Why an end of a custom range cannot be used, in place of its help text.
+   * In the help text because `ha-form` does not hand errors on to the fields
+   * inside an expandable section, and this one sits in **Chart**.
+   */
+  private _rangeError(name: string): string | undefined {
+    const range = this._config?.range;
+    if ((name !== "range_from" && name !== "range_to") || !isCustomRange(range)) {
+      return undefined;
+    }
+    const issue = rangeErrors(range)[name === "range_from" ? "from" : "to"];
+    return issue ? localize(this.hass, `editor.range_error_${issue === "order" ? "order" : "invalid"}`) : undefined;
+  }
+
   /** `ha-form` renders an unset boolean as off, which would read as "hidden"
    * for sections that are shown by default. */
-  private _defaults(): WeightGoalCardConfig {
+  private _defaults(): Omit<WeightGoalCardConfig, "range"> & RangeForm {
     const config = this._config!;
     return {
       show_header: true,
@@ -115,10 +135,10 @@ export class WeightGoalCardEditor extends LitElement {
       show_goal_editor: true,
       show_goals: true,
       source: "measurements",
-      range: "goal",
       line: "smooth",
       average: 7,
       ...config,
+      ...this._form(),
       // The picker shows the device; what the config keeps is an entity of it.
       device_id: config.device_id ?? this._entityDevice(),
       // Custom badges are objects, which the multi-select cannot represent.
@@ -168,8 +188,14 @@ export class WeightGoalCardEditor extends LitElement {
         value.device_id = picked;
       }
     }
-    if (typeof value.range === "string" && /^\d+$/.test(value.range)) {
-      value.range = Number(value.range);
+    const form = value as { range_from?: unknown; range_to?: unknown };
+    const range = rangeFromForm(value, this._config?.range);
+    delete form.range_from;
+    delete form.range_to;
+    if (range === undefined) {
+      delete value.range;
+    } else {
+      value.range = range;
     }
     // Custom badges were filtered out for the picker; put them back so editing
     // an unrelated field does not silently delete them.

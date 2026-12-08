@@ -69,6 +69,39 @@ describe("chartWindow", () => {
     expect(chartWindow("goal", null, POINTS, NOW).from).toBe(BEGIN - 7 * DAY);
   });
 
+  it("takes a custom range as written, into the future too", () => {
+    expect(chartWindow({ from: "-30d", to: "+10d" }, GOAL, POINTS, NOW)).toEqual({
+      from: NOW - 30 * DAY,
+      to: NOW + 10 * DAY,
+    });
+  });
+
+  it("anchors a custom range at the start and end of the goal", () => {
+    expect(chartWindow({ from: "start-7d", to: "end+1w" }, GOAL, POINTS, NOW)).toEqual({
+      from: BEGIN - 7 * DAY,
+      to: FINISH + 7 * DAY,
+    });
+  });
+
+  it("reads start and end as now without a goal, and says so", () => {
+    expect(chartWindow({ from: "start-30d", to: "end" }, null, POINTS, NOW)).toEqual({
+      from: NOW - 30 * DAY,
+      to: NOW,
+      issue: "no_goal",
+    });
+  });
+
+  it("shows the goal and says why when a range cannot be read", () => {
+    const window = chartWindow({ from: "last week" }, GOAL, POINTS, NOW);
+    expect(window).toEqual({ from: BEGIN, to: FINISH, issue: "invalid" });
+  });
+
+  it("shows the goal and says why when a range ends before it starts", () => {
+    // The goal ends on 21 September; from there to now runs backwards.
+    const window = chartWindow({ from: "end", to: "now" }, GOAL, POINTS, NOW);
+    expect(window).toEqual({ from: BEGIN, to: FINISH, issue: "order" });
+  });
+
   it("never collapses to a zero width window", () => {
     const one = [{ t: NOW, v: 74 }];
     const { from, to } = chartWindow("all", null, one, NOW);
@@ -93,8 +126,23 @@ describe("fetchDays", () => {
     expect(fetchDays("goal", undefined, GOAL, NOW)).toBe(87);
   });
 
-  it("reads a number as the days to show, plus one", () => {
-    expect(fetchDays(90, 7, GOAL, NOW)).toBe(91);
+  it("loads the run up of the average before a number of days too", () => {
+    // 90 days shown, plus the week the average needs at the left edge.
+    expect(fetchDays(90, 7, GOAL, NOW)).toBe(97);
+    expect(fetchDays(30, 30, GOAL, NOW)).toBe(60);
+  });
+
+  it("loads from the start of a custom range plus the run up", () => {
+    expect(fetchDays({ from: "-30d", to: "+10d" }, 7, GOAL, NOW)).toBe(37);
+    expect(fetchDays({ from: "start-7d", to: "end" }, 7, GOAL, NOW)).toBe(80 + 7 + 7);
+  });
+
+  it("needs only the run up for a range that lies ahead", () => {
+    expect(fetchDays({ from: "+1d", to: "+30d" }, 7, GOAL, NOW)).toBe(7);
+  });
+
+  it("loads what the goal needs when the range cannot be read", () => {
+    expect(fetchDays({ from: "yesterday" }, 7, GOAL, NOW)).toBe(87);
   });
 
   it("loads everything for all, not only what the active goal covers", () => {

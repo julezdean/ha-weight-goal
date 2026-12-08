@@ -498,6 +498,44 @@ nothing.
 | `measurements` (default) | `weight_goal.get_measurements`, so exactly the readings the status, the trend and the projection are based on. Readings you deleted or ignored are gone. Reaches back two years. |
 | `history` | The recorder history of `sensor.<name>_weight`. Reaches back as far as your recorder keeps data and is not capped, but still contains readings you deleted, because the recorder keeps its own copy. Older ranges are aggregated, see [Known limitations](#known-limitations). |
 
+### Time range
+
+`range` sets what the x axis covers. Besides `goal`, a number of days and
+`all`, it takes the two ends of the window, which the visual editor offers as
+**Custom** with a field each for **From** and **Until**:
+
+```yaml
+range:
+  from: -30d
+  to: +10d
+```
+
+Each end is an anchor with an optional offset:
+
+| Anchor | Meaning |
+| --- | --- |
+| `now` | The moment the card draws. Also what an end without anchor counts from, so `-30d` is thirty days ago. |
+| `start` | The first day of the active goal. |
+| `end` | The end of the active goal, after its last day. |
+| `2026-01-01` | Midnight at the start of that day. |
+
+The offset is a sign, a whole number and a unit: `d` days, `w` weeks, `M`
+months, `y` years. `m` is a month as well; a weight chart has no minutes.
+Months count on the calendar, so a month after 31 January is 28 February.
+`start-7d` to `end+1w` shows the goal with a week either side; `-8w` to `end`
+shows the last two months and what is left of the goal. Leaving out `to` means
+`now`.
+
+Right of today there are no readings, only the plan, the band and the
+projection, which is what an end in the future is for. The readings are
+loaded from `from` on, plus the days the moving average needs before it.
+
+Without an active goal, `start` and `end` are read as `now`, and a line below
+the chart says so. A range the card cannot read, or one whose `from` is not
+before its `to`, shows the default view with a line naming the problem; the
+visual editor already marks an end it cannot read, and the order where it does
+not depend on the goal.
+
 ### Options
 
 Both cards take all of these. The card also accepts them nested under `chart:`,
@@ -511,7 +549,7 @@ which wins over the flat form.
 | `name` | device name | Header text. |
 | `icon` | `mdi:scale-bathroom` | Header icon. |
 | `source` | `measurements` | See above. |
-| `range` | `goal` | `goal` for the period of the active goal, a number of days, or `all` for every reading there is. |
+| `range` | `goal` | `goal` for the period of the active goal, a number of days, `all` for every reading there is, or your own ends as `{from, to}`, see **Time range** above. |
 | `average` | `7` | Days for the moving average. `0` turns it off. |
 | `line` | `smooth` | `smooth`, `linear` or `step`. |
 | `height` | `190` / `220` | Chart height in pixels. |
